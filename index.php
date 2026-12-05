@@ -736,28 +736,6 @@ if ($is_logged_in) {
             flex-wrap: wrap;
         }
 
-        .btn-hero-primary {
-            background: var(--olfu-gold);
-            color: #004428;
-            padding: 0.72rem 1.45rem;
-            border-radius: 8px;
-            text-decoration: none;
-            font-weight: 800;
-            font-size: 0.88rem;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
-            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
-            display: inline-block;
-        }
-
-        .btn-hero-primary:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
-        }
-
-        .btn-hero-primary:active {
-            transform: scale(0.97);
-        }
-
         .btn-hero-secondary {
             background: rgba(255, 255, 255, 0.14);
             color: #ffffff;
@@ -779,6 +757,38 @@ if ($is_logged_in) {
 
         .btn-hero-secondary:active {
             transform: scale(0.97);
+        }
+
+        .floating-report-btn {
+            position: fixed;
+            right: 24px;
+            bottom: 24px;
+            width: 58px;
+            height: 58px;
+            border-radius: 50%;
+            background: var(--olfu-green);
+            color: #ffffff;
+            border: 2px solid var(--olfu-gold);
+            box-shadow: 0 10px 24px rgba(0, 90, 54, 0.28);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            text-decoration: none;
+            font-size: 1.45rem;
+            font-weight: 800;
+            line-height: 1;
+            z-index: 1200;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, box-shadow 0.22s ease;
+        }
+
+        .floating-report-btn:hover {
+            background: var(--olfu-hover);
+            transform: translateY(-3px) scale(1.04);
+            box-shadow: 0 14px 28px rgba(0, 90, 54, 0.36);
+        }
+
+        .floating-report-btn:active {
+            transform: scale(0.96);
         }
 
         .process-cards-section {
@@ -1501,7 +1511,14 @@ if ($is_logged_in) {
             .hero-title { font-size: 1.45rem; }
             .hero-subtitle { font-size: 0.85rem; }
             .hero-actions { flex-direction: column; width: 100%; }
-            .btn-hero-primary, .btn-hero-secondary { width: 100%; text-align: center; }
+            .btn-hero-secondary { width: 100%; text-align: center; }
+            .floating-report-btn {
+                width: 52px;
+                height: 52px;
+                right: 16px;
+                bottom: 16px;
+                font-size: 1.3rem;
+            }
             .process-cards-wrapper { grid-template-columns: 1fr; }
             .process-cards-section { margin-top: -1rem; }
             .items-grid { grid-template-columns: 1fr !important; }
@@ -1607,7 +1624,6 @@ if ($is_logged_in) {
             <h1 class="hero-title">Lost or Found Something at OLFU Antipolo?</h1>
             <p class="hero-subtitle">Report misplaced items or claim belongings recovered across campus facilities.</p>
             <div class="hero-actions">
-                <a href="<?php echo $is_logged_in ? 'report.php' : 'backend/login/login.php'; ?>" class="btn-hero-primary">Report Item</a>
                 <a href="#itemsContainer" class="btn-hero-secondary">Browse Belongings Feed</a>
             </div>
         </div>
@@ -1798,6 +1814,12 @@ if ($is_logged_in) {
             </section>
         <?php endif; ?>
     </main>
+
+    <a
+        href="<?php echo $is_logged_in ? 'report.php' : 'backend/login/login.php'; ?>"
+        class="floating-report-btn"
+        title="Report Item"
+        aria-label="Report Item">+</a>
 
     <footer class="footer">
         <div class="footer-container">
