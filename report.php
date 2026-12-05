@@ -60,14 +60,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (move_uploaded_file($file_tmp, $destination)) {
                 // Persist item metadata to JSON so it reflects immediately on the feed and dashboard
                 $data_file = __DIR__ . '/backend/admin/item_data.json';
-                $items_data = file_exists($data_file) ? json_decode(file_get_contents($data_file), true) : [];
+                $items_data = file_exists($data_file) ? (json_decode(file_get_contents($data_file), true) ?: []) : [];
+
+                $reporter_id = $_SESSION['user_id'] ?? null;
+                $reporter_email = trim((string) ($_SESSION['user_email'] ?? ''));
+                $reporter_name = trim((string) ($_SESSION['user_name'] ?? (!empty($_SESSION['admin_logged_in']) ? 'Custodian' : '')));
 
                 $items_data[$new_filename] = [
-                    'status'      => 'IN CUSTODY',
-                    'report_type' => $report_type,
-                    'location'    => $full_location
+                    'item_name'       => $item_title,
+                    'status'          => 'IN CUSTODY',
+                    'report_type'     => $report_type,
+                    'location'        => $full_location,
+                    'user_id'         => $reporter_id,
+                    'reporter_email'  => $reporter_email,
+                    'reporter_name'   => $reporter_name,
+                    'submitted_at'    => date('c')
                 ];
                 file_put_contents($data_file, json_encode($items_data, JSON_PRETTY_PRINT));
+
+                if (!isset($_SESSION['my_reported_files']) || !is_array($_SESSION['my_reported_files'])) {
+                    $_SESSION['my_reported_files'] = [];
+                }
+                if (!in_array($new_filename, $_SESSION['my_reported_files'], true)) {
+                    $_SESSION['my_reported_files'][] = $new_filename;
+                }
 
                 $message = 'Item successfully logged to the campus recovery feed!';
                 $message_type = 'success';

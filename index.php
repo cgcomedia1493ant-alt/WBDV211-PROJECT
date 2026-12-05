@@ -1,29 +1,32 @@
 <?php
 /**
  * OLFU Antipolo Lost & Found Portal - Main Landing Page
- * This file handles user sessions, authentication status verification, 
+ * This file handles user sessions, authentication status verification,
  * renders the responsive UI, and displays the real-time campus belongings feed.
  */
 
-// Start user session to verify authentication status
 session_start();
 
-// Determine whether student/staff or custodian admin is authenticated
 $is_admin = !empty($_SESSION['admin_logged_in']);
 $is_student = isset($_SESSION['user_id']) || isset($_SESSION['user_email']);
 $is_logged_in = $is_admin || $is_student;
 
-// Generate user display name and initials for the top navigation greeting chip
+$current_user_id = $_SESSION['user_id'] ?? null;
+$current_user_email = trim((string) ($_SESSION['user_email'] ?? ''));
+$session_reported_files = $_SESSION['my_reported_files'] ?? [];
+if (!is_array($session_reported_files)) {
+    $session_reported_files = [];
+}
+
 if ($is_admin) {
     $user_display = 'Custodian';
     $first_name = 'Custodian';
     $user_initials = 'CA';
 } elseif ($is_student) {
-    $user_display = $_SESSION['user_name'] ?? 'Student';
-    $name_parts = array_values(array_filter(explode(' ', trim($user_display))));
+    $user_display = trim((string) ($_SESSION['user_name'] ?? 'Student'));
+    $name_parts = array_values(array_filter(explode(' ', $user_display)));
     $first_name = $name_parts[0] ?? 'Student';
-    
-    // Generate two-letter initials (First Name Initial + Last Name Initial)
+
     if (count($name_parts) >= 2) {
         $first_initial = substr($name_parts[0], 0, 1);
         $last_initial = substr(end($name_parts), 0, 1);
@@ -36,6 +39,158 @@ if ($is_admin) {
     $first_name = '';
     $user_initials = '';
 }
+
+$data_file = __DIR__ . '/backend/admin/item_data.json';
+$status_file = __DIR__ . '/backend/admin/item_status.json';
+$items_data = file_exists($data_file) ? (json_decode(file_get_contents($data_file), true) ?: []) : [];
+$status_data = file_exists($status_file) ? (json_decode(file_get_contents($status_file), true) ?: []) : [];
+
+$my_reports = [];
+$my_claims = [];
+$owned_filenames = [];
+$user_claimed_items = [];
+
+if ($is_logged_in) {
+    foreach ($items_data as $fname => $meta) {
+        if (!is_array($meta)) {
+            continue;
+        }
+        $fname_str = (string) $fname;
+        $report_type = strtoupper((string) ($meta['report_type'] ?? 'LOST'));
+        $meta_email = trim((string) ($meta['email'] ?? $meta['reporter_email'] ?? $meta['submitted_by_email'] ?? ''));
+        $meta_name = trim((string) ($meta['reporter_name'] ?? $meta['submitted_by'] ?? ''));
+        $meta_uid = $meta['user_id'] ?? null;
+
+        $matches_user = (
+            ($current_user_id !== null && $meta_uid !== null && (string) $meta_uid === (string) $current_user_id)
+            || ($current_user_email !== '' && $meta_email !== '' && strcasecmp($meta_email, $current_user_email) === 0)
+            || ($user_display !== null && $meta_name !== '' && strcasecmp($meta_name, $user_display) === 0)
+            || in_array($fname_str, $session_reported_files, true)
+        );
+
+        if ($matches_user) {
+            $owned_filenames[] = $fname_str;
+            $clean_title = ucwords(str_replace('_', ' ', preg_replace('/^\d+_/', '', pathinfo($fname_str, PATHINFO_FILENAME))));
+            $resolved_item_name = (string) ($meta['item_name'] ?? $clean_title);
+            $img_candidate = __DIR__ . '/uploads/' . $fname_str;
+            $raw_date = $meta['submitted_at'] ?? $meta['date_submitted'] ?? $meta['created_at'] ?? null;
+
+            if (!empty($raw_date) && strtotime((string) $raw_date) !== false) {
+                $formatted_date = date('M j, Y • g:i A', strtotime((string) $raw_date));
+            } elseif (file_exists($img_candidate) && filemtime($img_candidate) !== false) {
+                $formatted_date = date('M j, Y • g:i A', filemtime($img_candidate));
+            } else {
+                $formatted_date = 'Submitted on record';
+            }
+
+            $effective_status = $status_data[$fname_str] ?? ($meta['status'] ?? 'IN CUSTODY');
+
+            $my_reports[] = [
+                'item_name' => $resolved_item_name,
+                'report_type' => $report_type,
+                'location' => $meta['location'] ?? 'OLFU Antipolo Campus',
+                'status' => strtoupper((string) $effective_status),
+                'date_label' => $formatted_date,
+                'notes' => $meta['description'] ?? $meta['remarks'] ?? '',
+                'claim_url' => 'backend/claim_item.php?item=' . urlencode($resolved_item_name)
+            ];
+        }
+    }
+
+    $db_candidates = [
+        __DIR__ . '/backend/db.php',
+        __DIR__ . '/backend/config/db.php',
+        __DIR__ . '/backend/login/database.php',
+        __DIR__ . '/config/db.php',
+        __DIR__ . '/db.php'
+    ];
+    $conn = null;
+    foreach ($db_candidates as $db_path) {
+        if (file_exists($db_path)) {
+            require_once $db_path;
+            if (isset($conn) && $conn instanceof mysqli) {
+                break;
+            }
+        }
+    }
+
+    if (isset($conn) && $conn instanceof mysqli && !$conn->connect_error) {
+        $cols_res = @$conn->query("SHOW COLUMNS FROM claims");
+        if ($cols_res) {
+            $cols = [];
+            while ($c = $cols_res->fetch_assoc()) {
+                $cols[] = strtolower((string) $c['Field']);
+            }
+
+            $where_parts = [];
+            $params = [];
+            $types = '';
+
+            if ($current_user_id !== null && in_array('user_id', $cols, true)) {
+                $where_parts[] = "user_id = ?";
+                $params[] = $current_user_id;
+                $types .= 'i';
+            }
+            if ($current_user_email !== '') {
+                foreach (['user_email', 'email', 'claimant_email', 'student_email'] as $ecol) {
+                    if (in_array($ecol, $cols, true)) {
+                        $where_parts[] = "$ecol = ?";
+                        $params[] = $current_user_email;
+                        $types .= 's';
+                    }
+                }
+            }
+            if ($user_display !== null) {
+                foreach (['user_name', 'claimant_name', 'student_name'] as $ncol) {
+                    if (in_array($ncol, $cols, true)) {
+                        $where_parts[] = "$ncol = ?";
+                        $params[] = $user_display;
+                        $types .= 's';
+                    }
+                }
+            }
+
+            if (!empty($where_parts)) {
+                $order_col = in_array('created_at', $cols, true) ? 'created_at' : (in_array('id', $cols, true) ? 'id' : '');
+                $sql = "SELECT * FROM claims WHERE (" . implode(' OR ', $where_parts) . ")" . ($order_col ? " ORDER BY $order_col DESC" : "");
+                $stmt = $conn->prepare($sql);
+                if ($stmt) {
+                    if ($types !== '') {
+                        $stmt->bind_param($types, ...$params);
+                    }
+                    if ($stmt->execute()) {
+                        $res = $stmt->get_result();
+                        while ($row = $res->fetch_assoc()) {
+                            $item_val = (string) ($row['item_name'] ?? $row['item'] ?? $row['item_title'] ?? 'Claimed Item');
+                            $status_val = strtoupper((string) ($row['status'] ?? $row['claim_status'] ?? 'PENDING'));
+                            $loc_val = $row['location'] ?? $row['building'] ?? 'Main Security Desk (Gate 1)';
+                            $proof_val = $row['proof_details'] ?? $row['description'] ?? $row['notes'] ?? '';
+                            $date_raw = $row['created_at'] ?? $row['submitted_at'] ?? $row['date_claimed'] ?? null;
+                            $date_lbl = (!empty($date_raw) && strtotime((string) $date_raw) !== false)
+                                ? date('M j, Y • g:i A', strtotime((string) $date_raw))
+                                : 'Logged in system';
+
+                            $normalized_item = strtolower(trim($item_val));
+                            if ($normalized_item !== '' && $status_val !== 'REJECTED') {
+                                $user_claimed_items[$normalized_item] = $status_val;
+                            }
+
+                            $my_claims[] = [
+                                'item_name' => $item_val,
+                                'status' => $status_val,
+                                'location' => (string) $loc_val,
+                                'date_label' => $date_lbl,
+                                'notes' => (string) $proof_val,
+                                'claim_url' => 'backend/claim_item.php?item=' . urlencode($item_val)
+                            ];
+                        }
+                    }
+                    $stmt->close();
+                }
+            }
+        }
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -45,9 +200,6 @@ if ($is_admin) {
     <title>OLFU Antipolo - Lost & Found Portal</title>
 
     <style>
-        /* ==========================================================================
-           1. ROOT VARIABLES & GLOBAL RESET
-           ========================================================================== */
         :root {
             --olfu-green: #005a36;
             --olfu-hover: #004428;
@@ -75,9 +227,6 @@ if ($is_admin) {
             min-height: 100vh;
         }
 
-        /* ==========================================================================
-           2. GLASSMORPHISM STYLES
-           ========================================================================== */
         .glass-panel {
             background: rgba(255, 255, 255, 0.92) !important;
             backdrop-filter: blur(14px) saturate(180%);
@@ -94,9 +243,6 @@ if ($is_admin) {
             color: #ffffff;
         }
 
-        /* ==========================================================================
-           3. FIXED TOP NAVBAR & BRANDING
-           ========================================================================== */
         .navbar {
             background: linear-gradient(135deg, rgba(1, 88, 25, 0.98) 0%, rgba(4, 109, 9, 0.99) 100%);
             padding: 0.85rem 0;
@@ -221,12 +367,18 @@ if ($is_admin) {
             border-radius: 20px;
             color: #ffffff;
             cursor: pointer;
-            transition: all 0.2s ease;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
         }
 
         .user-greeting-chip:hover {
             background: rgba(255, 255, 255, 0.25);
             border-color: var(--olfu-gold);
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+        }
+
+        .user-greeting-chip:active {
+            transform: scale(0.97);
         }
 
         .user-avatar-circle {
@@ -243,6 +395,11 @@ if ($is_admin) {
             justify-content: center;
             box-shadow: 0 2px 4px rgba(0,0,0,0.15);
             flex-shrink: 0;
+            transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .user-greeting-chip:hover .user-avatar-circle {
+            transform: scale(1.06);
         }
 
         .user-name-title {
@@ -256,18 +413,29 @@ if ($is_admin) {
         .user-chevron {
             font-size: 0.7rem;
             opacity: 0.85;
-            transition: transform 0.2s ease;
+            transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
         }
 
         .user-greeting-chip.open .user-chevron {
             transform: rotate(180deg);
         }
 
+        @keyframes dropdownReveal {
+            from {
+                opacity: 0;
+                transform: translateY(-6px) scale(0.98);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+        }
+
         .user-dropdown-menu {
             position: absolute;
             top: calc(100% + 8px);
             right: 0;
-            min-width: 205px;
+            min-width: 225px;
             background: #ffffff;
             border: 1px solid #e2e8f0;
             border-radius: 12px;
@@ -277,10 +445,12 @@ if ($is_admin) {
             flex-direction: column;
             gap: 0.2rem;
             z-index: 1500;
+            transform-origin: top right;
         }
 
         .user-dropdown-menu.active {
             display: flex;
+            animation: dropdownReveal 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
 
         .user-dropdown-item {
@@ -293,12 +463,28 @@ if ($is_admin) {
             font-size: 0.84rem;
             font-weight: 600;
             color: var(--text-primary);
-            transition: background 0.15s ease, color 0.15s ease;
+            background: transparent;
+            border: none;
+            width: 100%;
+            text-align: left;
+            cursor: pointer;
+            transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, color 0.18s ease;
         }
 
         .user-dropdown-item:hover {
             background: var(--olfu-light);
             color: var(--olfu-green);
+            transform: translateX(3px);
+        }
+
+        .user-dropdown-item:active {
+            transform: scale(0.98) translateX(2px);
+        }
+
+        .user-dropdown-divider {
+            height: 1px;
+            background: #f1f5f9;
+            margin: 0.25rem 0.4rem;
         }
 
         .user-dropdown-item.logout-item {
@@ -308,6 +494,16 @@ if ($is_admin) {
         .user-dropdown-item.logout-item:hover {
             background: #fef2f2;
             color: #991b1b;
+            transform: translateX(3px);
+        }
+
+        .user-dropdown-item.logout-item .menu-icon {
+            display: inline-block;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .user-dropdown-item.logout-item:hover .menu-icon {
+            transform: translateX(3px);
         }
 
         .nav-link-login {
@@ -315,15 +511,25 @@ if ($is_admin) {
             text-decoration: none;
             font-weight: 700;
             font-size: 0.88rem;
-            padding: 0.4rem 0.75rem;
+            padding: 0.42rem 0.85rem;
             background: rgba(255, 255, 255, 0.15);
-            border: 1px solid rgba(255, 255, 255, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.32);
             border-radius: 8px;
-            transition: all 0.2s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
         }
 
         .nav-link-login:hover {
             background: rgba(255, 255, 255, 0.25);
+            border-color: var(--olfu-gold);
+            transform: translateY(-1.5px);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+        }
+
+        .nav-link-login:active {
+            transform: scale(0.96);
         }
 
         @media screen and (min-width: 992px) {
@@ -333,9 +539,6 @@ if ($is_admin) {
             .burger-btn { padding: 8px 10px; }
         }
 
-        /* ==========================================================================
-           4. BURGER BUTTON & CLEAN SIDEBAR DRAWER
-           ========================================================================== */
         .burger-btn {
             background: rgba(255, 255, 255, 0.15);
             border: 1.5px solid rgba(255, 255, 255, 0.35);
@@ -454,16 +657,16 @@ if ($is_admin) {
             border: 1px solid rgba(0, 90, 54, 0.2) !important;
             color: var(--olfu-green) !important;
             font-weight: 700 !important;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, color 0.2s ease, box-shadow 0.22s ease !important;
         }
 
         .sidebar-admin-link:hover {
             background: var(--olfu-green) !important;
             color: #ffffff !important;
+            transform: translateX(4px) !important;
+            box-shadow: 0 4px 12px rgba(0, 90, 54, 0.18) !important;
         }
 
-        /* ==========================================================================
-           5. HERO BANNER SECTION
-           ========================================================================== */
         .hero-section {
             background: linear-gradient(135deg, rgba(1, 78, 24, 0.86) 0%, rgba(0, 90, 54, 0.88) 100%),
                         url('frontend/assets/images/OLFU Front.png') center / cover no-repeat;
@@ -529,11 +732,18 @@ if ($is_admin) {
             font-weight: 800;
             font-size: 0.88rem;
             box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
-            transition: transform 0.2s;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
             display: inline-block;
         }
 
-        .btn-hero-primary:hover { transform: translateY(-2px); }
+        .btn-hero-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+        }
+
+        .btn-hero-primary:active {
+            transform: scale(0.97);
+        }
 
         .btn-hero-secondary {
             background: rgba(255, 255, 255, 0.14);
@@ -546,11 +756,16 @@ if ($is_admin) {
             font-size: 0.88rem;
             backdrop-filter: blur(4px);
             display: inline-block;
-            transition: background 0.2s;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease;
         }
 
         .btn-hero-secondary:hover {
             background: rgba(255, 255, 255, 0.22);
+            transform: translateY(-1.5px);
+        }
+
+        .btn-hero-secondary:active {
+            transform: scale(0.97);
         }
 
         .process-cards-section {
@@ -568,9 +783,6 @@ if ($is_admin) {
             width: 100%;
         }
 
-        /* ==========================================================================
-           6. FEED CONTAINER, SEARCH/STATUS CONTROLS & ITEM CARDS GRID
-           ========================================================================== */
         .container {
             max-width: 1140px;
             margin: 1.25rem auto 1.5rem;
@@ -814,11 +1026,18 @@ if ($is_admin) {
             font-weight: 700;
             font-size: 0.88rem;
             cursor: pointer;
-            transition: background 0.2s ease;
+            transition: background 0.2s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
             width: 100%;
         }
 
-        .btn-claim:hover { background: var(--olfu-hover); }
+        .btn-claim:hover {
+            background: var(--olfu-hover);
+            transform: translateY(-1px);
+        }
+
+        .btn-claim:active {
+            transform: scale(0.98);
+        }
 
         .btn-claim.claimed-btn {
             background: #475569;
@@ -826,6 +1045,19 @@ if ($is_admin) {
 
         .btn-claim.claimed-btn:hover {
             background: #334155;
+        }
+
+        .owner-post-tag {
+            margin-top: auto;
+            padding: 0.65rem;
+            background: #f1f5f9;
+            color: #475569;
+            border: 1px dashed #cbd5e1;
+            border-radius: 8px;
+            font-weight: 700;
+            font-size: 0.8rem;
+            text-align: center;
+            width: 100%;
         }
 
         .no-match-box {
@@ -877,10 +1109,18 @@ if ($is_admin) {
             font-size: 0.88rem;
             display: inline-block;
             box-shadow: 0 4px 12px rgba(0, 90, 54, 0.2);
-            transition: background 0.2s;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, box-shadow 0.22s ease;
         }
 
-        .btn-auth-login:hover { background: var(--olfu-hover); }
+        .btn-auth-login:hover {
+            background: var(--olfu-hover);
+            transform: translateY(-2px);
+            box-shadow: 0 7px 16px rgba(0, 90, 54, 0.28);
+        }
+
+        .btn-auth-login:active {
+            transform: scale(0.97);
+        }
 
         .btn-auth-register {
             background: #ffffff;
@@ -892,14 +1132,19 @@ if ($is_admin) {
             text-decoration: none;
             font-size: 0.88rem;
             display: inline-block;
-            transition: all 0.2s ease;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, box-shadow 0.22s ease;
         }
 
-        .btn-auth-register:hover { background: var(--olfu-light); }
+        .btn-auth-register:hover {
+            background: var(--olfu-light);
+            transform: translateY(-2px);
+            box-shadow: 0 5px 14px rgba(0, 90, 54, 0.14);
+        }
 
-        /* ==========================================================================
-           7. FOOTER STYLES
-           ========================================================================== */
+        .btn-auth-register:active {
+            transform: scale(0.97);
+        }
+
         .footer {
             background: #003906;
             color: #cbd5e1;
@@ -1006,9 +1251,6 @@ if ($is_admin) {
             color: #64748b;
         }
 
-        /* ==========================================================================
-           8. MODALS, BLURRED LIGHTBOX & INTERACTIVE CAMPUS MAP STYLES
-           ========================================================================== */
         .modal {
             display: none;
             position: fixed;
@@ -1032,6 +1274,107 @@ if ($is_admin) {
             box-shadow: 0 20px 45px rgba(0, 0, 0, 0.25);
             max-height: 90vh;
             overflow-y: auto;
+        }
+
+        .activity-tabs {
+            display: flex;
+            gap: 0.5rem;
+            margin: 0.9rem 0 1.1rem;
+            border-bottom: 1px solid #e2e8f0;
+            padding-bottom: 0.65rem;
+        }
+
+        .activity-tab-btn {
+            padding: 0.48rem 0.95rem;
+            border-radius: 8px;
+            border: 1.5px solid #cbd5e1;
+            background: #ffffff;
+            color: var(--text-primary);
+            font-size: 0.83rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.18s ease;
+        }
+
+        .activity-tab-btn.active {
+            background: var(--olfu-green);
+            border-color: var(--olfu-green);
+            color: #ffffff;
+        }
+
+        .activity-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+        }
+
+        .activity-entry {
+            border: 1px solid #e2e8f0;
+            background: #f8fafc;
+            border-radius: 12px;
+            padding: 0.9rem 1rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+        }
+
+        .activity-entry.clickable {
+            cursor: pointer;
+            transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+        }
+
+        .activity-entry.clickable:hover {
+            border-color: var(--olfu-green);
+            background: #ffffff;
+            box-shadow: 0 4px 12px rgba(0, 90, 54, 0.06);
+        }
+
+        .activity-entry.clickable:focus-visible {
+            outline: 2px solid var(--olfu-green);
+            outline-offset: 2px;
+        }
+
+        .activity-entry-action {
+            font-size: 0.76rem;
+            font-weight: 700;
+            color: var(--olfu-green);
+            margin-top: 2px;
+        }
+
+        .activity-entry-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+        }
+
+        .activity-pill {
+            font-size: 0.7rem;
+            font-weight: 800;
+            padding: 3px 9px;
+            border-radius: 20px;
+            background: #e2e8f0;
+            color: #334155;
+        }
+
+        .activity-pill.approved,
+        .activity-pill.claimed,
+        .activity-pill.found {
+            background: #dcfce7;
+            color: #15803d;
+        }
+
+        .activity-pill.pending,
+        .activity-pill.in.custody {
+            background: #fef9c3;
+            color: #854d0e;
+        }
+
+        .activity-pill.rejected,
+        .activity-pill.lost {
+            background: #fee2e2;
+            color: #b91c1c;
         }
 
         .lightbox-card {
@@ -1123,9 +1466,6 @@ if ($is_admin) {
             font-weight: 600;
         }
 
-        /* ==========================================================================
-           9. MOBILE MEDIA QUERIES
-           ========================================================================== */
         @media screen and (max-width: 850px) {
             .items-grid { grid-template-columns: repeat(2, 1fr) !important; }
         }
@@ -1152,11 +1492,17 @@ if ($is_admin) {
             .process-cards-section { margin-top: -1rem; }
             .items-grid { grid-template-columns: 1fr !important; }
         }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation: none !important;
+                transition: none !important;
+            }
+        }
     </style>
 </head>
 <body>
 
-    <!-- TOP NAVIGATION BAR -->
     <header class="navbar">
         <div class="nav-container">
             <a href="index.php" class="brand-link">
@@ -1173,7 +1519,6 @@ if ($is_admin) {
                 </div>
             </a>
 
-            <!-- Clean Top Right Actions -->
             <div class="nav-right">
                 <?php if ($is_logged_in): ?>
                     <div class="user-menu-wrapper" id="userMenuWrapper">
@@ -1191,11 +1536,18 @@ if ($is_admin) {
                         </button>
 
                         <div class="user-dropdown-menu" id="userDropdownMenu" role="menu">
+                            <button type="button" class="user-dropdown-item" role="menuitem" onclick="openMyActivityModal('reports'); closeUserDropdown();">
+                                <span class="menu-icon">📋</span>
+                                <span>My Reports &amp; Claims</span>
+                            </button>
                             <a href="backend/login/forgot_password.php" class="user-dropdown-item" role="menuitem">
-                                🔑 Change Password
+                                <span class="menu-icon">🔑</span>
+                                <span>Change Password</span>
                             </a>
+                            <div class="user-dropdown-divider"></div>
                             <a href="backend/login/logout.php" class="user-dropdown-item logout-item" role="menuitem">
-                                🚪 Log Out Account
+                                <span class="menu-icon">🚪</span>
+                                <span>Log Out Account</span>
                             </a>
                         </div>
                     </div>
@@ -1212,7 +1564,6 @@ if ($is_admin) {
         </div>
     </header>
 
-    <!-- SIDEBAR DRAWER MENU -->
     <div id="sidebarOverlay" class="sidebar-overlay" onclick="closeSidebar()"></div>
     <aside id="sidebarDrawer" class="sidebar-drawer">
         <div class="sidebar-header">
@@ -1236,7 +1587,6 @@ if ($is_admin) {
         </div>
     </aside>
 
-    <!-- HERO LANDING BANNER SECTION -->
     <section class="hero-section">
         <div class="hero-content">
             <span class="hero-badge glass-badge">OFFICIAL CAMPUS RECOVERY DESK</span>
@@ -1249,7 +1599,6 @@ if ($is_admin) {
         </div>
     </section>
 
-    <!-- 3-STEP PROCESS CARDS -->
     <section class="process-cards-section">
         <div class="process-cards-wrapper">
             <div class="glass-panel" style="padding: 1.15rem 1.25rem; border-radius: 14px;">
@@ -1270,9 +1619,7 @@ if ($is_admin) {
         </div>
     </section>
 
-    <!-- MAIN FEED CONTAINER -->
     <main class="container" id="itemsContainer">
-        <!-- HEADER / FILTER BANNER -->
         <section class="glass-panel filter-card">
             <h2>Campus Belongings Feed</h2>
             <p>Real-time lost and found updates across OLFU Antipolo.</p>
@@ -1306,11 +1653,8 @@ if ($is_admin) {
         </section>
 
         <?php if ($is_logged_in): ?>
-            <!-- ITEMS GRID FEED (AUTHENTICATED ONLY) -->
             <section class="items-grid" id="itemsGrid">
                 <?php
-                $data_file = __DIR__ . '/backend/admin/item_data.json';
-                $items_data = file_exists($data_file) ? json_decode(file_get_contents($data_file), true) : [];
                 $upload_dir = 'uploads/';
                 $images = glob($upload_dir . '*.{jpg,jpeg,png,webp}', GLOB_BRACE);
 
@@ -1331,11 +1675,14 @@ if ($is_admin) {
                         $display_name = ucwords(str_replace('_', ' ', $display_name));
 
                         $assigned_location = $items_data[$filename]['location'] ?? $sample_buildings[crc32($filename) % count($sample_buildings)];
-                        $custody_status    = $items_data[$filename]['status'] ?? 'IN CUSTODY';
-                        $report_type       = $items_data[$filename]['report_type'] ?? 'LOST';
+                        $custody_status    = $status_data[$filename] ?? ($items_data[$filename]['status'] ?? 'IN CUSTODY');
+                        $report_type       = strtoupper((string) ($items_data[$filename]['report_type'] ?? 'LOST'));
                         $is_claimed        = ($custody_status === 'CLAIMED');
+                        $is_own_lost_post  = in_array($filename, $owned_filenames, true) && ($report_type === 'LOST') && !$is_claimed;
 
-                        // Resolve submitted date and time from item metadata or file modification time
+                        $norm_name = strtolower(trim($display_name));
+                        $has_user_claimed = isset($user_claimed_items[$norm_name]);
+
                         $raw_submitted = $items_data[$filename]['submitted_at']
                             ?? $items_data[$filename]['date_submitted']
                             ?? $items_data[$filename]['created_at']
@@ -1362,7 +1709,6 @@ if ($is_admin) {
 
                         $claim_url = 'backend/claim_item.php?item=' . urlencode($display_name);
                 ?>
-                    <!-- SINGLE ITEM CARD -->
                     <article
                         class="glass-panel item-card"
                         data-title="<?php echo htmlspecialchars(strtolower($display_name), ENT_QUOTES, 'UTF-8'); ?>"
@@ -1374,7 +1720,7 @@ if ($is_admin) {
                         <div
                             class="card-img-wrapper"
                             title="Click to view larger image"
-                            onclick="openImageLightbox(<?php echo htmlspecialchars(json_encode($img_path), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($display_name), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($badge_text), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($assigned_location), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($submitted_label), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($claim_url), ENT_QUOTES, 'UTF-8'); ?>, <?php echo $is_claimed ? 'true' : 'false'; ?>)">
+                            onclick="openImageLightbox(<?php echo htmlspecialchars(json_encode($img_path), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($display_name), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($badge_text), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($assigned_location), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($submitted_label), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($claim_url), ENT_QUOTES, 'UTF-8'); ?>, <?php echo $is_claimed ? 'true' : 'false'; ?>, <?php echo $is_own_lost_post ? 'true' : 'false'; ?>, <?php echo $has_user_claimed ? 'true' : 'false'; ?>)">
                             <img src="<?php echo htmlspecialchars($img_path); ?>" alt="<?php echo htmlspecialchars($display_name); ?>">
                         </div>
                         <div class="card-content">
@@ -1384,11 +1730,17 @@ if ($is_admin) {
                                 <span class="pin-icon">📍</span>
                                 <span class="building-name"><?php echo htmlspecialchars($assigned_location); ?></span>
                             </div>
-                            <button
-                                class="btn-claim <?php echo $is_claimed ? 'claimed-btn' : ''; ?>"
-                                onclick="window.location.href='<?php echo htmlspecialchars($claim_url, ENT_QUOTES, 'UTF-8'); ?>'">
-                                <?php echo $is_claimed ? 'Claimed (View Details)' : 'Claim Item'; ?>
-                            </button>
+                            <?php if ($is_own_lost_post): ?>
+                                <div class="owner-post-tag">Reported by You (Lost)</div>
+                            <?php elseif ($has_user_claimed && !$is_claimed): ?>
+                                <div class="owner-post-tag">Claim Requested (Pending)</div>
+                            <?php else: ?>
+                                <button
+                                    class="btn-claim <?php echo $is_claimed ? 'claimed-btn' : ''; ?>"
+                                    onclick="window.location.href='<?php echo htmlspecialchars($claim_url, ENT_QUOTES, 'UTF-8'); ?>'">
+                                    <?php echo $is_claimed ? 'Claimed (View Details)' : 'Claim Item'; ?>
+                                </button>
+                            <?php endif; ?>
                         </div>
                     </article>
                 <?php 
@@ -1408,7 +1760,6 @@ if ($is_admin) {
                 <?php endif; ?>
             </section>
         <?php else: ?>
-            <!-- AUTHENTICATION GATEWAY PROMPT (WHEN LOGGED OUT) -->
             <section class="glass-panel auth-gate-box">
                 <div style="font-size: 2.5rem; margin-bottom: 0.6rem;">🔒</div>
                 <h3 class="auth-gate-title">OLFU Account Required</h3>
@@ -1421,7 +1772,6 @@ if ($is_admin) {
         <?php endif; ?>
     </main>
 
-    <!-- ENHANCED MULTI-COLUMN GREEN UNIVERSITY FOOTER -->
     <footer class="footer">
         <div class="footer-container">
             <div class="footer-brand">
@@ -1462,7 +1812,87 @@ if ($is_admin) {
         </div>
     </footer>
 
-    <!-- MODAL POPUP: LARGE ITEM IMAGE LIGHTBOX WITH BLURRED BACKDROP -->
+    <div id="myActivityModal" class="modal" onclick="if(event.target === this) closeMyActivityModal();">
+        <div class="glass-panel modal-content">
+            <button type="button" class="close-btn" onclick="closeMyActivityModal()" aria-label="Close my activity">&times;</button>
+            <h3 style="color: var(--olfu-green); font-size: 1.2rem; font-weight: 800; margin-bottom: 0.25rem;">📋 My Reports &amp; Claims</h3>
+            <p style="font-size: 0.84rem; color: var(--text-secondary);">View the status of items you reported and recovery claims you submitted.</p>
+
+            <div class="activity-tabs" role="tablist">
+                <button type="button" class="activity-tab-btn active" id="tabReportsBtn" onclick="switchActivityTab('reports')">
+                    My Reports (<?php echo count($my_reports); ?>)
+                </button>
+                <button type="button" class="activity-tab-btn" id="tabClaimsBtn" onclick="switchActivityTab('claims')">
+                    My Claims (<?php echo count($my_claims); ?>)
+                </button>
+            </div>
+
+            <div class="activity-list" id="panelMyReports">
+                <?php if (!empty($my_reports)): ?>
+                    <?php foreach ($my_reports as $rep): ?>
+                        <?php $pill_cls = strtolower(str_replace(' ', '.', $rep['status'])); ?>
+                        <div
+                            class="activity-entry clickable"
+                            role="button"
+                            tabindex="0"
+                            onclick="openActivityItemPreview(<?php echo htmlspecialchars(json_encode($rep['item_name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['claim_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['location'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['date_label'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>)"
+                            onkeydown="if(event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">
+                            <div class="activity-entry-top">
+                                <strong style="font-size: 0.95rem; color: var(--text-primary);"><?php echo htmlspecialchars($rep['item_name']); ?></strong>
+                                <span class="activity-pill <?php echo htmlspecialchars($pill_cls); ?>">
+                                    <?php echo htmlspecialchars($rep['report_type'] . ' • ' . $rep['status']); ?>
+                                </span>
+                            </div>
+                            <div style="font-size: 0.78rem; color: var(--text-secondary);">
+                                📍 <?php echo htmlspecialchars($rep['location']); ?> &nbsp;•&nbsp; 🕒 <?php echo htmlspecialchars($rep['date_label']); ?>
+                            </div>
+                            <?php if (!empty($rep['notes'])): ?>
+                                <p style="font-size: 0.8rem; color: #475569; margin-top: 2px;"><?php echo htmlspecialchars($rep['notes']); ?></p>
+                            <?php endif; ?>
+                            <div class="activity-entry-action">Open item details &rarr;</div>
+                        </div>
+                    <?php endforeach; ?>
+                <?php else: ?>
+                    <div style="text-align: center; padding: 2rem 1rem; border: 1.5px dashed #cbd5e1; border-radius: 12px; color: var(--text-secondary); font-size: 0.86rem;">
+                        No submitted reports linked to your account yet. <a href="report.php" style="color: var(--olfu-green); font-weight: 700;">Report an item &rarr;</a>
+                    </div>
+                <?php endif; ?>
+            </div>
+
+            <div class="activity-list" id="panelMyClaims" style="display: none;">
+                <?php if (!empty($my_claims)): ?>
+                    <?php foreach ($my_claims as $clm): ?>
+                        <?php $clm_pill_cls = strtolower(str_replace(' ', '.', $clm['status'])); ?>
+                        <div
+                            class="activity-entry clickable"
+                            role="button"
+                            tabindex="0"
+                            onclick="openActivityItemPreview(<?php echo htmlspecialchars(json_encode($clm['item_name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['claim_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['location'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['date_label'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>)"
+                            onkeydown="if(event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">
+                            <div class="activity-entry-top">
+                                <strong style="font-size: 0.95rem; color: var(--text-primary);"><?php echo htmlspecialchars($clm['item_name']); ?></strong>
+                                <span class="activity-pill <?php echo htmlspecialchars($clm_pill_cls); ?>">
+                                    <?php echo htmlspecialchars($clm['status']); ?>
+                                </span>
+                            </div>
+                            <div style="font-size: 0.78rem; color: var(--text-secondary);">
+                                📍 <?php echo htmlspecialchars($clm['location']); ?> &nbsp;•&nbsp; 🕒 <?php echo htmlspecialchars($clm['date_label']); ?>
+                            </div>
+                            <?php if (!empty($clm['notes'])): ?>
+                                <p style="font-size: 0.8rem; color: #475569; margin-top: 2px;"><?php echo htmlspecialchars($clm['notes']); ?></p>
+                            <?php endif; ?>
+                            <div class="activity-entry-action">Open item details &rarr;</div>
+                        </div>
+                    <?php endforeach; ?>
+                <?php else: ?>
+                    <div style="text-align: center; padding: 2rem 1rem; border: 1.5px dashed #cbd5e1; border-radius: 12px; color: var(--text-secondary); font-size: 0.86rem;">
+                        You haven't submitted any recovery claims yet. Browse the feed below and click <strong>Claim Item</strong> when you spot yours.
+                    </div>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+
     <div id="imageLightboxModal" class="modal" onclick="handleLightboxBackdropClick(event)">
         <div class="glass-panel modal-content lightbox-card">
             <button type="button" class="close-btn" onclick="closeImageLightbox()" aria-label="Close image preview">&times;</button>
@@ -1486,10 +1916,12 @@ if ($is_admin) {
             <a id="lightboxClaimLink" href="#" class="btn-claim" style="display: block; text-align: center; text-decoration: none;">
                 Claim Item
             </a>
+            <div id="lightboxOwnerTag" class="owner-post-tag" style="display: none;">
+                Reported by You (Lost)
+            </div>
         </div>
     </div>
 
-    <!-- MODAL POPUPS: CONTACT US -->
     <div id="contactModal" class="modal">
         <div class="glass-panel modal-content">
             <button type="button" class="close-btn" onclick="closeContactModal()">&times;</button>
@@ -1509,7 +1941,6 @@ if ($is_admin) {
         </div>
     </div>
 
-    <!-- MODAL POPUPS: CLAIMING GUIDELINES -->
     <div id="guidelinesModal" class="modal">
         <div class="glass-panel modal-content">
             <button type="button" class="close-btn" onclick="closeGuidelinesModal()">&times;</button>
@@ -1522,7 +1953,6 @@ if ($is_admin) {
         </div>
     </div>
 
-    <!-- MODAL POPUPS: CAMPUS MAP & DIRECTORY -->
     <div id="buildingsModal" class="modal">
         <div class="glass-panel modal-content">
             <button type="button" class="close-btn" onclick="closeBuildingsModal()">&times;</button>
@@ -1539,7 +1969,6 @@ if ($is_admin) {
         </div>
     </div>
 
-    <!-- JAVASCRIPT: UI CONTROLLERS, USER MENU, LIGHTBOX, SEARCH/FILTER & MAP ZOOM -->
     <script>
         function openSidebar() {
             document.getElementById('sidebarDrawer').classList.add('active');
@@ -1577,11 +2006,16 @@ if ($is_admin) {
             resetMapTransform();
         }
 
-        // ======================================================================
-        // USER GREETING DROPDOWN ("Hi, Cloue" -> Change Password / Log Out)
-        // ======================================================================
         const userGreetingBtn = document.getElementById('userGreetingBtn');
         const userDropdownMenu = document.getElementById('userDropdownMenu');
+
+        function closeUserDropdown() {
+            if (userDropdownMenu && userGreetingBtn) {
+                userDropdownMenu.classList.remove('active');
+                userGreetingBtn.classList.remove('open');
+                userGreetingBtn.setAttribute('aria-expanded', 'false');
+            }
+        }
 
         if (userGreetingBtn && userDropdownMenu) {
             userGreetingBtn.addEventListener('click', function(e) {
@@ -1593,16 +2027,35 @@ if ($is_admin) {
 
             document.addEventListener('click', function(e) {
                 if (!userDropdownMenu.contains(e.target) && !userGreetingBtn.contains(e.target)) {
-                    userDropdownMenu.classList.remove('active');
-                    userGreetingBtn.classList.remove('open');
-                    userGreetingBtn.setAttribute('aria-expanded', 'false');
+                    closeUserDropdown();
                 }
             });
         }
 
-        // ======================================================================
-        // LARGE IMAGE LIGHTBOX WITH BLURRED BACKDROP
-        // ======================================================================
+        const myActivityModal = document.getElementById('myActivityModal');
+        const tabReportsBtn = document.getElementById('tabReportsBtn');
+        const tabClaimsBtn = document.getElementById('tabClaimsBtn');
+        const panelMyReports = document.getElementById('panelMyReports');
+        const panelMyClaims = document.getElementById('panelMyClaims');
+
+        function switchActivityTab(tabName) {
+            const isClaims = tabName === 'claims';
+            if (tabReportsBtn) tabReportsBtn.classList.toggle('active', !isClaims);
+            if (tabClaimsBtn) tabClaimsBtn.classList.toggle('active', isClaims);
+            if (panelMyReports) panelMyReports.style.display = isClaims ? 'none' : 'flex';
+            if (panelMyClaims) panelMyClaims.style.display = isClaims ? 'flex' : 'none';
+        }
+
+        function openMyActivityModal(defaultTab = 'reports') {
+            if (!myActivityModal) return;
+            switchActivityTab(defaultTab);
+            myActivityModal.style.display = 'flex';
+        }
+
+        function closeMyActivityModal() {
+            if (myActivityModal) myActivityModal.style.display = 'none';
+        }
+
         const imageLightboxModal = document.getElementById('imageLightboxModal');
         const lightboxImage = document.getElementById('lightboxImage');
         const lightboxTitle = document.getElementById('lightboxTitle');
@@ -1610,8 +2063,9 @@ if ($is_admin) {
         const lightboxLocation = document.getElementById('lightboxLocation');
         const lightboxTimestamp = document.getElementById('lightboxTimestamp');
         const lightboxClaimLink = document.getElementById('lightboxClaimLink');
+        const lightboxOwnerTag = document.getElementById('lightboxOwnerTag');
 
-        function openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed) {
+        function openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed, isOwnLostPost, hasUserClaimed = false) {
             lightboxImage.src = imgSrc;
             lightboxImage.alt = title;
             lightboxTitle.textContent = title;
@@ -1627,9 +2081,21 @@ if ($is_admin) {
             );
             lightboxBadge.style.position = 'static';
 
-            lightboxClaimLink.href = claimUrl;
-            lightboxClaimLink.textContent = isClaimed ? 'Claimed (View Details)' : 'Claim Item';
-            lightboxClaimLink.className = 'btn-claim' + (isClaimed ? ' claimed-btn' : '');
+            if (isOwnLostPost) {
+                lightboxClaimLink.style.display = 'none';
+                lightboxOwnerTag.textContent = 'Reported by You (Lost)';
+                lightboxOwnerTag.style.display = 'block';
+            } else if (hasUserClaimed && !isClaimed) {
+                lightboxClaimLink.style.display = 'none';
+                lightboxOwnerTag.textContent = 'Claim Requested (Pending)';
+                lightboxOwnerTag.style.display = 'block';
+            } else {
+                lightboxOwnerTag.style.display = 'none';
+                lightboxClaimLink.style.display = 'block';
+                lightboxClaimLink.href = claimUrl;
+                lightboxClaimLink.textContent = isClaimed ? 'Claimed (View Details)' : 'Claim Item';
+                lightboxClaimLink.className = 'btn-claim' + (isClaimed ? ' claimed-btn' : '');
+            }
 
             imageLightboxModal.style.display = 'flex';
         }
@@ -1646,14 +2112,16 @@ if ($is_admin) {
         }
 
         document.addEventListener('keydown', function(event) {
-            if (event.key === 'Escape' && imageLightboxModal && imageLightboxModal.style.display === 'flex') {
-                closeImageLightbox();
+            if (event.key === 'Escape') {
+                if (imageLightboxModal && imageLightboxModal.style.display === 'flex') {
+                    closeImageLightbox();
+                }
+                if (myActivityModal && myActivityModal.style.display === 'flex') {
+                    closeMyActivityModal();
+                }
             }
         });
 
-        // ======================================================================
-        // REAL-TIME SEARCH & STATUS FILTER CONTROLLER (ALL / LOST / FOUND / CLAIMED)
-        // ======================================================================
         const searchInput = document.getElementById('feedSearchInput');
         const clearSearchBtn = document.getElementById('clearSearchBtn');
         const filterPills = document.querySelectorAll('.filter-pill');
@@ -1691,6 +2159,52 @@ if ($is_admin) {
             }
         }
 
+        function findMatchingFeedCard(itemName) {
+            const target = (itemName || '').trim().toLowerCase();
+            if (!target || !itemCards.length) return null;
+
+            for (const card of itemCards) {
+                const cardTitle = (card.dataset.title || '').trim();
+                if (cardTitle === target || cardTitle.includes(target) || target.includes(cardTitle)) {
+                    return card;
+                }
+            }
+            return null;
+        }
+
+        function openActivityItemPreview(itemName, fallbackUrl, fallbackLocation, fallbackDate, fallbackStatus) {
+            closeMyActivityModal();
+
+            const matchedCard = findMatchingFeedCard(itemName);
+            if (matchedCard) {
+                const imgEl = matchedCard.querySelector('.card-img-wrapper img');
+                const titleEl = matchedCard.querySelector('.card-content h3');
+                const locEl = matchedCard.querySelector('.card-content .building-name');
+                const timeEl = matchedCard.querySelector('.card-content .submitted-timestamp');
+                const ownerTag = matchedCard.querySelector('.card-content .owner-post-tag');
+
+                const imgSrc = imgEl ? imgEl.getAttribute('src') : '';
+                const title = titleEl ? titleEl.textContent.trim() : (itemName || 'Item');
+                const status = (matchedCard.dataset.status || fallbackStatus || 'LOST').toUpperCase();
+                const location = locEl ? locEl.textContent.trim() : (fallbackLocation || 'OLFU Antipolo Campus');
+                const timestamp = timeEl ? timeEl.textContent.replace(/^🕒\s*/, '').trim() : (fallbackDate || 'Submitted on record');
+                const claimUrl = fallbackUrl || ('backend/claim_item.php?item=' + encodeURIComponent(title));
+                const isClaimed = status === 'CLAIMED';
+                const tagText = ownerTag ? ownerTag.textContent.trim().toLowerCase() : '';
+                const isOwnLostPost = tagText.includes('reported by you');
+                const hasUserClaimed = tagText.includes('claim requested');
+
+                if (imgSrc) {
+                    openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed, isOwnLostPost, hasUserClaimed);
+                    return;
+                }
+            }
+
+            if (fallbackUrl) {
+                window.location.href = fallbackUrl;
+            }
+        }
+
         if (searchInput) {
             searchInput.addEventListener('input', applyFeedFilters);
         }
@@ -1723,9 +2237,6 @@ if ($is_admin) {
             });
         }
 
-        // ======================================================================
-        // INTERACTIVE CAMPUS MAP ZOOM & DRAG (PANNING) CONTROLLER
-        // ======================================================================
         const mapWrapper = document.getElementById('mapWrapper');
         const mapImage = document.getElementById('mapImage');
 

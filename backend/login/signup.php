@@ -68,10 +68,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Register Account - OLFU Lost & Found</title>
     <!-- Base login stylesheet -->
-    <link rel="stylesheet" href="../../frontend/css/login.css?v=4">
+    <link rel="stylesheet" href="../../frontend/css/login.css?v=8">
 
-    <!-- Compact Vertical Layout Overrides -->
+    <!-- Compact Vertical Layout & Campus Background Overrides -->
     <style>
+        /* Match the deeper emerald campus background and fixed behavior */
+        body {
+            background-color: #002e17;
+            background-image: linear-gradient(135deg, rgba(0, 77, 38, 0.85) 0%, rgba(0, 46, 23, 0.92) 100%),
+                              url('../../frontend/assets/images/OLFU Front.png');
+            background-position: center center;
+            background-size: cover;
+            background-repeat: no-repeat;
+            background-attachment: fixed;
+        }
+
         .signup-card {
             max-width: 410px !important;
             padding: 1.7rem 2rem 1.4rem !important; /* Compact vertical padding */
