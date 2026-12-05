@@ -6,6 +6,12 @@ session_start();
 require_once __DIR__ . '/database.php';
 
 $error_message = '';
+$success_message = '';
+
+if (!empty($_SESSION['reset_success_message'])) {
+    $success_message = $_SESSION['reset_success_message'];
+    unset($_SESSION['reset_success_message']);
+}
 
 // Handle login form submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -119,6 +125,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             background-repeat: no-repeat;
             background-attachment: fixed;
         }
+
+        .success-banner {
+            background: #ecfdf5;
+            border: 1px solid #a7f3d0;
+            color: #047857;
+            padding: 0.65rem 0.85rem;
+            border-radius: 8px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            margin-bottom: 0.9rem;
+            text-align: center;
+        }
     </style>
 </head>
 <body>
@@ -142,6 +160,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
         <?php endif; ?>
 
+        <?php if (!empty($success_message)): ?>
+            <div class="success-banner">
+                <?php echo htmlspecialchars($success_message); ?>
+            </div>
+        <?php endif; ?>
+
         <form class="login-form" method="POST" action="">
             <div class="form-group">
                 <label>FATIMA Account</label>
@@ -150,7 +174,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <input 
                         type="email" 
                         name="email" 
-                        placeholder="FATIMA Email" 
+                        placeholder="student@fatima.edu.ph" 
                         autocomplete="username"
                         required>
                 </div>
@@ -167,6 +191,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         autocomplete="current-password"
                         required>
                 </div>
+            </div>
+
+            <div style="text-align: right; margin-top: -0.25rem; margin-bottom: 0.25rem;">
+                <a href="forgot_password.php" style="font-size: 0.78rem; color: var(--olfu-green); font-weight: 700; text-decoration: none;">
+                    Forgot Password?
+                </a>
             </div>
 
             <button type="submit" class="btn-signin">Sign In to Continue</button>

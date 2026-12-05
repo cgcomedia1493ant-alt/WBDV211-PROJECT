@@ -47,7 +47,6 @@ if ($is_admin) {
     <style>
         /* ==========================================================================
            1. ROOT VARIABLES & GLOBAL RESET
-           Defines color themes (OLFU green, gold, status colors) and resets spacing.
            ========================================================================== */
         :root {
             --olfu-green: #005a36;
@@ -56,7 +55,7 @@ if ($is_admin) {
             --olfu-gold: #f4c430;
             --lost-color: #d9383a;
             --found-color: #15803d;
-            --bg: #f4f6f8;
+            --bg: #f5f7f6;
             --text-primary: #1e293b;
             --text-secondary: #64748b;
         }
@@ -78,18 +77,17 @@ if ($is_admin) {
 
         /* ==========================================================================
            2. GLASSMORPHISM STYLES
-           Provides modern frosted glass visual effects for panels and badges.
            ========================================================================== */
         .glass-panel {
-            background: rgba(255, 255, 255, 0.85) !important;
+            background: rgba(255, 255, 255, 0.92) !important;
             backdrop-filter: blur(14px) saturate(180%);
             -webkit-backdrop-filter: blur(14px) saturate(180%);
-            border: 1px solid rgba(255, 255, 255, 0.7) !important;
-            box-shadow: 0 8px 30px rgba(0, 90, 54, 0.08) !important;
+            border: 1px solid rgba(226, 232, 240, 0.9) !important;
+            box-shadow: 0 6px 24px rgba(15, 23, 42, 0.05) !important;
         }
 
         .glass-badge {
-            background: rgba(255, 255, 255, 0.2);
+            background: rgba(255, 255, 255, 0.16);
             backdrop-filter: blur(6px);
             -webkit-backdrop-filter: blur(6px);
             border: 1px solid rgba(255, 255, 255, 0.35);
@@ -98,7 +96,6 @@ if ($is_admin) {
 
         /* ==========================================================================
            3. FIXED TOP NAVBAR & BRANDING
-           Sticky top navigation bar containing university logo, title, and actions.
            ========================================================================== */
         .navbar {
             background: linear-gradient(135deg, rgba(1, 88, 25, 0.98) 0%, rgba(4, 109, 9, 0.99) 100%);
@@ -151,7 +148,6 @@ if ($is_admin) {
             transition: all 0.2s ease;
         }
 
-        /* STACKED OFFICIAL OLFU BRANDING STYLES */
         .brand-text-group {
             display: flex;
             align-items: center;
@@ -206,9 +202,13 @@ if ($is_admin) {
             align-items: center;
             gap: 0.85rem;
             flex-shrink: 0;
+            position: relative;
         }
 
-        /* Single-Line Clean User Greeting Chip */
+        .user-menu-wrapper {
+            position: relative;
+        }
+
         .user-greeting-chip {
             display: inline-flex;
             align-items: center;
@@ -220,6 +220,7 @@ if ($is_admin) {
             padding: 5px 14px 5px 6px;
             border-radius: 20px;
             color: #ffffff;
+            cursor: pointer;
             transition: all 0.2s ease;
         }
 
@@ -250,6 +251,63 @@ if ($is_admin) {
             color: #ffffff;
             white-space: nowrap;
             letter-spacing: 0.2px;
+        }
+
+        .user-chevron {
+            font-size: 0.7rem;
+            opacity: 0.85;
+            transition: transform 0.2s ease;
+        }
+
+        .user-greeting-chip.open .user-chevron {
+            transform: rotate(180deg);
+        }
+
+        .user-dropdown-menu {
+            position: absolute;
+            top: calc(100% + 8px);
+            right: 0;
+            min-width: 205px;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+            padding: 0.45rem;
+            display: none;
+            flex-direction: column;
+            gap: 0.2rem;
+            z-index: 1500;
+        }
+
+        .user-dropdown-menu.active {
+            display: flex;
+        }
+
+        .user-dropdown-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 0.6rem 0.75rem;
+            border-radius: 8px;
+            text-decoration: none;
+            font-size: 0.84rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            transition: background 0.15s ease, color 0.15s ease;
+        }
+
+        .user-dropdown-item:hover {
+            background: var(--olfu-light);
+            color: var(--olfu-green);
+        }
+
+        .user-dropdown-item.logout-item {
+            color: #b91c1c;
+        }
+
+        .user-dropdown-item.logout-item:hover {
+            background: #fef2f2;
+            color: #991b1b;
         }
 
         .nav-link-login {
@@ -403,26 +461,14 @@ if ($is_admin) {
             color: #ffffff !important;
         }
 
-        .sidebar-logout-link {
-            background: #fef2f2 !important;
-            border: 1px solid #fecaca !important;
-            color: #b91c1c !important;
-            font-weight: 700 !important;
-        }
-
-        .sidebar-logout-link:hover {
-            background: #ef4444 !important;
-            color: #ffffff !important;
-        }
-
         /* ==========================================================================
            5. HERO BANNER SECTION
            ========================================================================== */
-       .hero-section {
-            background: linear-gradient(135deg, rgba(3, 91, 16, 0.82) 0%, rgba(2, 89, 25, 0.86) 100%),
-                        url('frontend/assets/images/OLFU Front.png') center / 70% no-repeat;
+        .hero-section {
+            background: linear-gradient(135deg, rgba(1, 78, 24, 0.86) 0%, rgba(0, 90, 54, 0.88) 100%),
+                        url('frontend/assets/images/OLFU Front.png') center / cover no-repeat;
             color: #ffffff;
-            padding: 9rem 1rem 5.1rem;
+            padding: 9rem 1rem 5.2rem;
             text-align: center;
             border-bottom: 3px solid var(--olfu-gold);
             width: 100%;
@@ -446,25 +492,25 @@ if ($is_admin) {
         }
 
         .hero-title {
-            font-size: 1.8rem;
+            font-size: 1.9rem;
             font-weight: 800;
             margin-bottom: 0.6rem;
-            letter-spacing: -0.3px;
-            line-height: 1.25;
+            letter-spacing: -0.4px;
+            line-height: 1.22;
             word-wrap: break-word;
-            text-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            text-shadow: 0 2px 10px rgba(0,0,0,0.32);
         }
 
         .hero-subtitle {
-            font-size: 0.9rem;
-            opacity: 0.95;
+            font-size: 0.92rem;
+            opacity: 0.96;
             margin-bottom: 1.5rem;
             line-height: 1.5;
             max-width: 580px;
             margin-left: auto;
             margin-right: auto;
             padding: 0 0.5rem;
-            text-shadow: 0 1px 4px rgba(0,0,0,0.3);
+            text-shadow: 0 1px 4px rgba(0,0,0,0.32);
         }
 
         .hero-actions {
@@ -477,12 +523,12 @@ if ($is_admin) {
         .btn-hero-primary {
             background: var(--olfu-gold);
             color: #004428;
-            padding: 0.7rem 1.4rem;
-            border-radius: 7px;
+            padding: 0.72rem 1.45rem;
+            border-radius: 8px;
             text-decoration: none;
             font-weight: 800;
             font-size: 0.88rem;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
             transition: transform 0.2s;
             display: inline-block;
         }
@@ -490,21 +536,26 @@ if ($is_admin) {
         .btn-hero-primary:hover { transform: translateY(-2px); }
 
         .btn-hero-secondary {
-            background: rgba(255, 255, 255, 0.15);
+            background: rgba(255, 255, 255, 0.14);
             color: #ffffff;
-            border: 1.5px solid rgba(255, 255, 255, 0.4);
-            padding: 0.7rem 1.4rem;
-            border-radius: 7px;
+            border: 1.5px solid rgba(255, 255, 255, 0.42);
+            padding: 0.72rem 1.45rem;
+            border-radius: 8px;
             text-decoration: none;
             font-weight: 700;
             font-size: 0.88rem;
             backdrop-filter: blur(4px);
             display: inline-block;
+            transition: background 0.2s;
+        }
+
+        .btn-hero-secondary:hover {
+            background: rgba(255, 255, 255, 0.22);
         }
 
         .process-cards-section {
             max-width: 1140px;
-            margin: -1.6rem auto 2.2rem;
+            margin: -1.6rem auto 2rem;
             padding: 0 1rem;
             position: relative;
             z-index: 10;
@@ -518,24 +569,24 @@ if ($is_admin) {
         }
 
         /* ==========================================================================
-           6. FEED CONTAINER & ITEM CARDS GRID
+           6. FEED CONTAINER, SEARCH/STATUS CONTROLS & ITEM CARDS GRID
            ========================================================================== */
         .container {
             max-width: 1140px;
-            margin: 1.5rem auto;
+            margin: 1.25rem auto 1.5rem;
             padding: 0 1rem;
         }
 
         .filter-card {
-            padding: 1.25rem 1.5rem;
+            padding: 1.35rem 1.5rem;
             border-radius: 14px;
-            border-left: 5px solid var(--olfu-green);
+            border-left: 4px solid var(--olfu-green) !important;
             margin-bottom: 1.5rem;
         }
 
         .filter-card h2 {
             color: var(--olfu-green);
-            font-size: 1.3rem;
+            font-size: 1.32rem;
             font-weight: 800;
         }
 
@@ -543,6 +594,97 @@ if ($is_admin) {
             color: var(--text-secondary);
             font-size: 0.88rem;
             margin-top: 4px;
+        }
+
+        .feed-controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.85rem;
+            margin-top: 1rem;
+            padding-top: 1rem;
+            border-top: 1px solid #e2e8f0;
+        }
+
+        .search-input-wrap {
+            position: relative;
+            flex: 1 1 280px;
+            max-width: 440px;
+        }
+
+        .search-icon {
+            position: absolute;
+            left: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            font-size: 0.9rem;
+            pointer-events: none;
+        }
+
+        .search-input {
+            width: 100%;
+            padding: 0.62rem 2.2rem 0.62rem 2.35rem;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 9px;
+            font-size: 0.88rem;
+            color: var(--text-primary);
+            background: #ffffff;
+            outline: none;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+
+        .search-input:focus {
+            border-color: var(--olfu-green);
+            box-shadow: 0 0 0 3px rgba(0, 90, 54, 0.1);
+        }
+
+        .clear-search-btn {
+            position: absolute;
+            right: 10px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: none;
+            border: none;
+            color: var(--text-secondary);
+            font-size: 1rem;
+            cursor: pointer;
+            display: none;
+            line-height: 1;
+            padding: 2px 4px;
+        }
+
+        .clear-search-btn.visible {
+            display: inline-block;
+        }
+
+        .status-filter-group {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+        }
+
+        .filter-pill {
+            padding: 0.48rem 0.92rem;
+            border-radius: 20px;
+            border: 1.5px solid #cbd5e1;
+            background: #ffffff;
+            color: var(--text-primary);
+            font-size: 0.8rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .filter-pill:hover {
+            border-color: var(--olfu-green);
+            color: var(--olfu-green);
+        }
+
+        .filter-pill.active {
+            background: var(--olfu-green);
+            border-color: var(--olfu-green);
+            color: #ffffff;
         }
 
         .items-grid {
@@ -557,12 +699,12 @@ if ($is_admin) {
             position: relative;
             display: flex;
             flex-direction: column;
-            transition: transform 0.25s ease, box-shadow 0.25s ease;
+            transition: transform 0.22s ease, box-shadow 0.22s ease;
         }
 
         .item-card:hover {
-            transform: translateY(-5px);
-            box-shadow: 0 14px 28px rgba(0, 90, 54, 0.12);
+            transform: translateY(-4px);
+            box-shadow: 0 12px 26px rgba(0, 90, 54, 0.1) !important;
         }
 
         .badge {
@@ -577,20 +719,36 @@ if ($is_admin) {
             z-index: 2;
         }
 
-        .badge-lost { background: #fee2e2; color: var(--lost-color); }
-        .badge-found { background: #dcfce7; color: var(--found-color); border: 1px solid #bbf7d0; }
-        .badge-claimed { background: #dcfce7; color: var(--found-color); border: 1px solid #bbf7d0; }
+        .badge-lost {
+            background: #fee2e2;
+            color: var(--lost-color);
+            border: 1px solid #fecaca;
+        }
+
+        .badge-found {
+            background: #dcfce7;
+            color: var(--found-color);
+            border: 1px solid #bbf7d0;
+        }
+
+        .badge-claimed {
+            background: #f1f5f9;
+            color: #334155;
+            border: 1px solid #cbd5e1;
+        }
 
         .card-img-wrapper {
             width: 100%;
             height: 200px;
-            background: rgba(248, 250, 252, 0.7);
+            background: #f8fafc;
             overflow: hidden;
             display: flex;
             align-items: center;
             justify-content: center;
             padding: 0.85rem;
-            border-bottom: 1px solid rgba(226, 232, 240, 0.8);
+            border-bottom: 1px solid #e2e8f0;
+            cursor: zoom-in;
+            position: relative;
         }
 
         .card-img-wrapper img {
@@ -601,13 +759,18 @@ if ($is_admin) {
             object-fit: contain;
             display: block;
             margin: auto;
+            transition: transform 0.25s ease;
+        }
+
+        .card-img-wrapper:hover img {
+            transform: scale(1.04);
         }
 
         .card-content {
-            padding: 1.1rem;
+            padding: 1.15rem;
             display: flex;
             flex-direction: column;
-            gap: 0.5rem;
+            gap: 0.45rem;
             flex-grow: 1;
         }
 
@@ -617,6 +780,14 @@ if ($is_admin) {
             font-weight: 700;
             margin: 0;
             text-transform: capitalize;
+        }
+
+        .submitted-timestamp {
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
         }
 
         .location-badge {
@@ -648,6 +819,23 @@ if ($is_admin) {
         }
 
         .btn-claim:hover { background: var(--olfu-hover); }
+
+        .btn-claim.claimed-btn {
+            background: #475569;
+        }
+
+        .btn-claim.claimed-btn:hover {
+            background: #334155;
+        }
+
+        .no-match-box {
+            grid-column: 1 / -1;
+            text-align: center;
+            padding: 3rem 1.5rem;
+            border-radius: 14px;
+            border: 2px dashed #cbd5e1;
+            display: none;
+        }
 
         .auth-gate-box {
             text-align: center;
@@ -819,14 +1007,15 @@ if ($is_admin) {
         }
 
         /* ==========================================================================
-           8. MODALS & INTERACTIVE CAMPUS MAP STYLES
+           8. MODALS, BLURRED LIGHTBOX & INTERACTIVE CAMPUS MAP STYLES
            ========================================================================== */
         .modal {
             display: none;
             position: fixed;
             inset: 0;
-            background: rgba(0, 0, 0, 0.55);
-            backdrop-filter: blur(3px);
+            background: rgba(15, 23, 42, 0.62);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
             align-items: center;
             justify-content: center;
             z-index: 3000;
@@ -840,9 +1029,46 @@ if ($is_admin) {
             max-width: 720px;
             position: relative;
             background: #ffffff;
-            box-shadow: 0 20px 45px rgba(0, 0, 0, 0.2);
+            box-shadow: 0 20px 45px rgba(0, 0, 0, 0.25);
             max-height: 90vh;
             overflow-y: auto;
+        }
+
+        .lightbox-card {
+            max-width: 680px;
+            padding: 1.5rem;
+        }
+
+        .lightbox-img-box {
+            width: 100%;
+            max-height: 62vh;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1rem;
+            overflow: hidden;
+            margin: 0.85rem 0 1rem;
+        }
+
+        .lightbox-img-box img {
+            max-width: 100%;
+            max-height: 58vh;
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            border-radius: 8px;
+        }
+
+        .lightbox-meta {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            margin-bottom: 1rem;
         }
 
         .close-btn {
@@ -853,6 +1079,8 @@ if ($is_admin) {
             cursor: pointer;
             color: var(--text-secondary);
             transition: color 0.2s;
+            background: none;
+            border: none;
         }
 
         .close-btn:hover { color: var(--text-primary); }
@@ -948,12 +1176,28 @@ if ($is_admin) {
             <!-- Clean Top Right Actions -->
             <div class="nav-right">
                 <?php if ($is_logged_in): ?>
-                    <!-- Single-Line Clean User Greeting Chip with First & Last Name Initials -->
-                    <div class="user-greeting-chip">
-                        <div class="user-avatar-circle">
-                            <?php echo htmlspecialchars($user_initials); ?>
+                    <div class="user-menu-wrapper" id="userMenuWrapper">
+                        <button
+                            type="button"
+                            class="user-greeting-chip"
+                            id="userGreetingBtn"
+                            aria-expanded="false"
+                            aria-haspopup="menu">
+                            <div class="user-avatar-circle">
+                                <?php echo htmlspecialchars($user_initials); ?>
+                            </div>
+                            <span class="user-name-title">Hi, <?php echo htmlspecialchars($first_name); ?> 👋🏻</span>
+                            <span class="user-chevron">▾</span>
+                        </button>
+
+                        <div class="user-dropdown-menu" id="userDropdownMenu" role="menu">
+                            <a href="backend/login/forgot_password.php" class="user-dropdown-item" role="menuitem">
+                                🔑 Change Password
+                            </a>
+                            <a href="backend/login/logout.php" class="user-dropdown-item logout-item" role="menuitem">
+                                🚪 Log Out Account
+                            </a>
                         </div>
-                        <span class="user-name-title">Hi, <?php echo htmlspecialchars($first_name); ?> 👋🏻</span>
                     </div>
                 <?php else: ?>
                     <a href="backend/login/login.php" class="nav-link-login">Login</a>
@@ -984,11 +1228,7 @@ if ($is_admin) {
 
             <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 0.6rem 0;">
             <div class="sidebar-section-title">Account & Administration</div>
-            <a href="backend/admin/dashboard.php" class="sidebar-admin-link">🛡️ Admin Portal Login</a>
-            
-            <?php if ($is_logged_in): ?>
-                <a href="backend/login/logout.php" class="sidebar-logout-link">🚪 Log Out Account</a>
-            <?php endif; ?>
+            <a href="backend/admin/dashboard.php" class="sidebar-admin-link">🛡️ Custodian Login</a>
         </nav>
 
         <div style="margin-top: auto; padding-top: 1rem; border-top: 1px solid #e2e8f0; font-size: 0.8rem; color: #94a3b8; text-align: center;">
@@ -1012,19 +1252,19 @@ if ($is_admin) {
     <!-- 3-STEP PROCESS CARDS -->
     <section class="process-cards-section">
         <div class="process-cards-wrapper">
-            <div class="glass-panel" style="padding: 1.1rem 1.25rem; border-radius: 14px; border-top: 4px solid var(--olfu-green) !important;">
-                <div style="font-size: 1.5rem; margin-bottom: 0.3rem;">🔎</div>
-                <h3 style="font-size: 0.95rem; color: var(--text-primary); margin-bottom: 0.2rem; font-weight: 700;">1. Search the Feed</h3>
+            <div class="glass-panel" style="padding: 1.15rem 1.25rem; border-radius: 14px;">
+                <div style="font-size: 1.45rem; margin-bottom: 0.35rem;">🔎</div>
+                <h3 style="font-size: 0.95rem; color: var(--text-primary); margin-bottom: 0.25rem; font-weight: 700;">1. Search the Feed</h3>
                 <p style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45;">Check updates with facility location tags across campus grounds.</p>
             </div>
-            <div class="glass-panel" style="padding: 1.1rem 1.25rem; border-radius: 14px; border-top: 4px solid var(--olfu-gold) !important;">
-                <div style="font-size: 1.5rem; margin-bottom: 0.3rem;">📝</div>
-                <h3 style="font-size: 0.95rem; color: var(--text-primary); margin-bottom: 0.2rem; font-weight: 700;">2. Submit Claim Proof</h3>
+            <div class="glass-panel" style="padding: 1.15rem 1.25rem; border-radius: 14px;">
+                <div style="font-size: 1.45rem; margin-bottom: 0.35rem;">📝</div>
+                <h3 style="font-size: 0.95rem; color: var(--text-primary); margin-bottom: 0.25rem; font-weight: 700;">2. Submit Claim Proof</h3>
                 <p style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45;">Use the Claim button to submit identifying proof using your OLFU email.</p>
             </div>
-            <div class="glass-panel" style="padding: 1.1rem 1.25rem; border-radius: 14px; border-top: 4px solid var(--olfu-green) !important;">
-                <div style="font-size: 1.5rem; margin-bottom: 0.3rem;">🏛️</div>
-                <h3 style="font-size: 0.95rem; color: var(--text-primary); margin-bottom: 0.2rem; font-weight: 700;">3. Claim at Guard House</h3>
+            <div class="glass-panel" style="padding: 1.15rem 1.25rem; border-radius: 14px;">
+                <div style="font-size: 1.45rem; margin-bottom: 0.35rem;">🏛️</div>
+                <h3 style="font-size: 0.95rem; color: var(--text-primary); margin-bottom: 0.25rem; font-weight: 700;">3. Claim at Guard House</h3>
                 <p style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45;">Present your valid OLFU Student ID at the Campus Security Desk for handover.</p>
             </div>
         </div>
@@ -1036,18 +1276,42 @@ if ($is_admin) {
         <section class="glass-panel filter-card">
             <h2>Campus Belongings Feed</h2>
             <p>Real-time lost and found updates across OLFU Antipolo.</p>
+
+            <?php if ($is_logged_in): ?>
+                <div class="feed-controls">
+                    <div class="search-input-wrap">
+                        <span class="search-icon">🔍</span>
+                        <input
+                            type="search"
+                            id="feedSearchInput"
+                            class="search-input"
+                            placeholder="Search item name or building (e.g. Phone, JSB)..."
+                            aria-label="Search lost, found, or claimed items">
+                        <button
+                            type="button"
+                            id="clearSearchBtn"
+                            class="clear-search-btn"
+                            title="Clear search"
+                            aria-label="Clear search">&times;</button>
+                    </div>
+
+                    <div class="status-filter-group" role="group" aria-label="Filter items by status">
+                        <button type="button" class="filter-pill active" data-status="ALL">All</button>
+                        <button type="button" class="filter-pill" data-status="LOST">Lost</button>
+                        <button type="button" class="filter-pill" data-status="FOUND">Found</button>
+                        <button type="button" class="filter-pill" data-status="CLAIMED">Claimed</button>
+                    </div>
+                </div>
+            <?php endif; ?>
         </section>
 
         <?php if ($is_logged_in): ?>
             <!-- ITEMS GRID FEED (AUTHENTICATED ONLY) -->
-            <section class="items-grid">
+            <section class="items-grid" id="itemsGrid">
                 <?php
-                // Load persistent item metadata from admin JSON storage
                 $data_file = __DIR__ . '/backend/admin/item_data.json';
                 $items_data = file_exists($data_file) ? json_decode(file_get_contents($data_file), true) : [];
-
                 $upload_dir = 'uploads/';
-                // Scan uploaded images excluding GIF formats
                 $images = glob($upload_dir . '*.{jpg,jpeg,png,webp}', GLOB_BRACE);
 
                 if (!empty($images)):
@@ -1071,36 +1335,70 @@ if ($is_admin) {
                         $report_type       = $items_data[$filename]['report_type'] ?? 'LOST';
                         $is_claimed        = ($custody_status === 'CLAIMED');
 
-                        // Set appropriate badge status text and styling class
+                        // Resolve submitted date and time from item metadata or file modification time
+                        $raw_submitted = $items_data[$filename]['submitted_at']
+                            ?? $items_data[$filename]['date_submitted']
+                            ?? $items_data[$filename]['created_at']
+                            ?? null;
+
+                        if (!empty($raw_submitted) && strtotime((string) $raw_submitted) !== false) {
+                            $submitted_label = date('M j, Y • g:i A', strtotime((string) $raw_submitted));
+                        } elseif (file_exists($img_path) && filemtime($img_path) !== false) {
+                            $submitted_label = date('M j, Y • g:i A', filemtime($img_path));
+                        } else {
+                            $submitted_label = 'Submitted on record';
+                        }
+
                         if ($is_claimed) {
                             $badge_text  = 'CLAIMED';
                             $badge_class = 'badge-claimed';
+                        } elseif ($report_type === 'FOUND') {
+                            $badge_text  = 'FOUND';
+                            $badge_class = 'badge-found';
                         } else {
-                            $badge_text  = ($report_type === 'FOUND') ? 'FOUND' : 'LOST';
-                            $badge_class = ($report_type === 'FOUND') ? 'badge-found' : 'badge-lost';
+                            $badge_text  = 'LOST';
+                            $badge_class = 'badge-lost';
                         }
+
+                        $claim_url = 'backend/claim_item.php?item=' . urlencode($display_name);
                 ?>
                     <!-- SINGLE ITEM CARD -->
-                    <article class="glass-panel item-card">
+                    <article
+                        class="glass-panel item-card"
+                        data-title="<?php echo htmlspecialchars(strtolower($display_name), ENT_QUOTES, 'UTF-8'); ?>"
+                        data-location="<?php echo htmlspecialchars(strtolower($assigned_location), ENT_QUOTES, 'UTF-8'); ?>"
+                        data-status="<?php echo htmlspecialchars($badge_text, ENT_QUOTES, 'UTF-8'); ?>">
                         <span class="badge <?php echo $badge_class; ?>">
                             <?php echo $badge_text; ?>
                         </span>
-                        <div class="card-img-wrapper">
+                        <div
+                            class="card-img-wrapper"
+                            title="Click to view larger image"
+                            onclick="openImageLightbox(<?php echo htmlspecialchars(json_encode($img_path), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($display_name), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($badge_text), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($assigned_location), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($submitted_label), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($claim_url), ENT_QUOTES, 'UTF-8'); ?>, <?php echo $is_claimed ? 'true' : 'false'; ?>)">
                             <img src="<?php echo htmlspecialchars($img_path); ?>" alt="<?php echo htmlspecialchars($display_name); ?>">
                         </div>
                         <div class="card-content">
                             <h3><?php echo htmlspecialchars($display_name); ?></h3>
+                            <span class="submitted-timestamp">🕒 <?php echo htmlspecialchars($submitted_label); ?></span>
                             <div class="location-badge">
                                 <span class="pin-icon">📍</span>
                                 <span class="building-name"><?php echo htmlspecialchars($assigned_location); ?></span>
                             </div>
-                            <button class="btn-claim" onclick="window.location.href='backend/claim_item.php?item=<?php echo urlencode($display_name); ?>'">
+                            <button
+                                class="btn-claim <?php echo $is_claimed ? 'claimed-btn' : ''; ?>"
+                                onclick="window.location.href='<?php echo htmlspecialchars($claim_url, ENT_QUOTES, 'UTF-8'); ?>'">
                                 <?php echo $is_claimed ? 'Claimed (View Details)' : 'Claim Item'; ?>
                             </button>
                         </div>
                     </article>
                 <?php 
                     endforeach;
+                ?>
+                    <div class="glass-panel no-match-box" id="noMatchBox">
+                        <p style="color: #64748b; font-size: 1rem; margin-bottom: 0.5rem;">No items match your current search or status filter.</p>
+                        <button type="button" id="resetFiltersBtn" style="background: none; border: none; color: var(--olfu-green); font-weight: 700; cursor: pointer; text-decoration: underline;">Reset search &amp; filters</button>
+                    </div>
+                <?php
                 else: 
                 ?>
                     <div class="glass-panel" style="grid-column: 1 / -1; text-align: center; padding: 4rem 1.5rem; border-radius: 14px; border: 2px dashed #cbd5e1;">
@@ -1126,7 +1424,6 @@ if ($is_admin) {
     <!-- ENHANCED MULTI-COLUMN GREEN UNIVERSITY FOOTER -->
     <footer class="footer">
         <div class="footer-container">
-            <!-- Column 1: Brand Info -->
             <div class="footer-brand">
                 <div class="footer-brand-header">
                     <img src="frontend/assets/images/OLFU LOGO.png" alt="OLFU Seal" class="footer-logo">
@@ -1138,7 +1435,6 @@ if ($is_admin) {
                 <p>The official campus recovery platform designed to log, track, and return misplaced belongings to students and faculty across OLFU Antipolo facilities.</p>
             </div>
 
-            <!-- Column 2: Quick Links (Triggers Modals) -->
             <div>
                 <h5 class="footer-title">Portal Navigation</h5>
                 <ul class="footer-links">
@@ -1149,7 +1445,6 @@ if ($is_admin) {
                 </ul>
             </div>
 
-            <!-- Column 3: Security Hours & Location -->
             <div>
                 <h5 class="footer-title">Turnover & Claiming Desk</h5>
                 <div class="footer-info-box">
@@ -1161,17 +1456,43 @@ if ($is_admin) {
             </div>
         </div>
 
-        <!-- Footer Bottom Legal / Copyright -->
         <div class="footer-bottom">
             <p>&copy; <?php echo date('Y'); ?> Our Lady of Fatima University - Antipolo Campus. All rights reserved.</p>
             <p>Designed for OLFU Student Recovery Services</p>
         </div>
     </footer>
 
+    <!-- MODAL POPUP: LARGE ITEM IMAGE LIGHTBOX WITH BLURRED BACKDROP -->
+    <div id="imageLightboxModal" class="modal" onclick="handleLightboxBackdropClick(event)">
+        <div class="glass-panel modal-content lightbox-card">
+            <button type="button" class="close-btn" onclick="closeImageLightbox()" aria-label="Close image preview">&times;</button>
+            <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+                <span id="lightboxBadge" class="badge badge-lost" style="position: static;">LOST</span>
+                <h3 id="lightboxTitle" style="color: var(--text-primary); font-size: 1.2rem; font-weight: 800; text-transform: capitalize;">Item Preview</h3>
+            </div>
+
+            <div class="lightbox-img-box">
+                <img id="lightboxImage" src="" alt="Expanded item preview">
+            </div>
+
+            <div class="lightbox-meta">
+                <div class="location-badge" style="margin: 0;">
+                    <span>📍</span>
+                    <span id="lightboxLocation">Building</span>
+                </div>
+                <span id="lightboxTimestamp" class="submitted-timestamp">🕒 Date &amp; Time</span>
+            </div>
+
+            <a id="lightboxClaimLink" href="#" class="btn-claim" style="display: block; text-align: center; text-decoration: none;">
+                Claim Item
+            </a>
+        </div>
+    </div>
+
     <!-- MODAL POPUPS: CONTACT US -->
     <div id="contactModal" class="modal">
         <div class="glass-panel modal-content">
-            <span class="close-btn" onclick="closeContactModal()">&times;</span>
+            <button type="button" class="close-btn" onclick="closeContactModal()">&times;</button>
             <h3 style="color: var(--olfu-green); font-size: 1.2rem; margin-bottom: 0.6rem;">📞 Campus Help Desk</h3>
             <p style="font-size: 0.85rem; color: #64748b; line-height: 1.5; margin-bottom: 1rem;">For immediate concerns regarding lost valuables (wallets, laptops, phones), reach out directly to campus units:</p>
             <div style="display: flex; flex-direction: column; gap: 0.75rem; font-size: 0.85rem;">
@@ -1191,7 +1512,7 @@ if ($is_admin) {
     <!-- MODAL POPUPS: CLAIMING GUIDELINES -->
     <div id="guidelinesModal" class="modal">
         <div class="glass-panel modal-content">
-            <span class="close-btn" onclick="closeGuidelinesModal()">&times;</span>
+            <button type="button" class="close-btn" onclick="closeGuidelinesModal()">&times;</button>
             <h3 style="color: var(--olfu-green); font-size: 1.2rem; margin-bottom: 0.6rem;">📋 Claiming Guidelines</h3>
             <ul style="padding-left: 1.2rem; font-size: 0.85rem; color: #475569; display: flex; flex-direction: column; gap: 0.5rem; line-height: 1.45;">
                 <li><strong>Valid ID Required:</strong> Always present your official OLFU Student ID or Faculty RFID card.</li>
@@ -1204,82 +1525,202 @@ if ($is_admin) {
     <!-- MODAL POPUPS: CAMPUS MAP & DIRECTORY -->
     <div id="buildingsModal" class="modal">
         <div class="glass-panel modal-content">
-            <span class="close-btn" onclick="closeBuildingsModal()">&times;</span>
-            <h3 style="color: var(--olfu-green); font-size: 1.2rem; margin-bottom: 0.4rem;">🗺️ Antipolo Campus Map & Directory</h3>
+            <button type="button" class="close-btn" onclick="closeBuildingsModal()">&times;</button>
+            <h3 style="color: var(--olfu-green); font-size: 1.2rem; margin-bottom: 0.4rem;">🗺️ Antipolo Campus Map &amp; Directory</h3>
             <p class="zoom-instruction">🔍 Click the map to zoom in, then click and drag to pan across different areas.</p>
             
-            <!-- INTERACTIVE DRAGGABLE & ZOOMABLE MAP CONTAINER -->
             <div class="campus-map-wrapper" id="mapWrapper">
                 <img src="frontend/assets/images/OLFU Antipolo Campus Map.jpg" alt="OLFU Antipolo Campus Map" class="campus-map-img" id="mapImage">
             </div>
 
-            <!-- HELPFUL CAMPUS NOTE -->
             <div style="background: var(--olfu-light); border: 1px solid #bbf7d0; padding: 0.85rem 1rem; border-radius: 10px; font-size: 0.82rem; color: #004428; line-height: 1.45;">
                 💡 <strong>Tip:</strong> All items recovered from any building listed above are logged and secured at the <strong>Main Security Desk (Gate 1)</strong>.
             </div>
         </div>
     </div>
 
-    <!-- JAVASCRIPT: UI CONTROLLERS & DRAGGABLE MAP ZOOM LOGIC -->
+    <!-- JAVASCRIPT: UI CONTROLLERS, USER MENU, LIGHTBOX, SEARCH/FILTER & MAP ZOOM -->
     <script>
-        /**
-         * Opens the mobile slide-out navigation sidebar drawer.
-         */
         function openSidebar() {
             document.getElementById('sidebarDrawer').classList.add('active');
             document.getElementById('sidebarOverlay').classList.add('active');
         }
 
-        /**
-         * Closes the mobile slide-out navigation sidebar drawer.
-         */
         function closeSidebar() {
             document.getElementById('sidebarDrawer').classList.remove('active');
             document.getElementById('sidebarOverlay').classList.remove('active');
         }
 
-        /**
-         * Opens the Contact Support modal dialog box.
-         */
         function openContactModal() {
             document.getElementById('contactModal').style.display = 'flex';
         }
 
-        /**
-         * Closes the Contact Support modal dialog box.
-         */
         function closeContactModal() {
             document.getElementById('contactModal').style.display = 'none';
         }
 
-        /**
-         * Opens the Claiming Guidelines modal dialog box.
-         */
         function openGuidelinesModal() {
             document.getElementById('guidelinesModal').style.display = 'flex';
         }
 
-        /**
-         * Closes the Claiming Guidelines modal dialog box.
-         */
         function closeGuidelinesModal() {
             document.getElementById('guidelinesModal').style.display = 'none';
         }
 
-        /**
-         * Opens the Campus Map & Buildings modal dialog box and resets view.
-         */
         function openBuildingsModal() {
             document.getElementById('buildingsModal').style.display = 'flex';
             resetMapTransform();
         }
 
-        /**
-         * Closes the Campus Map & Buildings modal dialog box and resets map zoom/pan.
-         */
         function closeBuildingsModal() {
             document.getElementById('buildingsModal').style.display = 'none';
             resetMapTransform();
+        }
+
+        // ======================================================================
+        // USER GREETING DROPDOWN ("Hi, Cloue" -> Change Password / Log Out)
+        // ======================================================================
+        const userGreetingBtn = document.getElementById('userGreetingBtn');
+        const userDropdownMenu = document.getElementById('userDropdownMenu');
+
+        if (userGreetingBtn && userDropdownMenu) {
+            userGreetingBtn.addEventListener('click', function(e) {
+                e.stopPropagation();
+                const isOpen = userDropdownMenu.classList.toggle('active');
+                userGreetingBtn.classList.toggle('open', isOpen);
+                userGreetingBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            });
+
+            document.addEventListener('click', function(e) {
+                if (!userDropdownMenu.contains(e.target) && !userGreetingBtn.contains(e.target)) {
+                    userDropdownMenu.classList.remove('active');
+                    userGreetingBtn.classList.remove('open');
+                    userGreetingBtn.setAttribute('aria-expanded', 'false');
+                }
+            });
+        }
+
+        // ======================================================================
+        // LARGE IMAGE LIGHTBOX WITH BLURRED BACKDROP
+        // ======================================================================
+        const imageLightboxModal = document.getElementById('imageLightboxModal');
+        const lightboxImage = document.getElementById('lightboxImage');
+        const lightboxTitle = document.getElementById('lightboxTitle');
+        const lightboxBadge = document.getElementById('lightboxBadge');
+        const lightboxLocation = document.getElementById('lightboxLocation');
+        const lightboxTimestamp = document.getElementById('lightboxTimestamp');
+        const lightboxClaimLink = document.getElementById('lightboxClaimLink');
+
+        function openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed) {
+            lightboxImage.src = imgSrc;
+            lightboxImage.alt = title;
+            lightboxTitle.textContent = title;
+            lightboxLocation.textContent = location;
+            lightboxTimestamp.textContent = '🕒 ' + timestamp;
+
+            const normalizedStatus = (status || 'LOST').toUpperCase();
+            lightboxBadge.textContent = normalizedStatus;
+            lightboxBadge.className = 'badge ' + (
+                normalizedStatus === 'CLAIMED'
+                    ? 'badge-claimed'
+                    : (normalizedStatus === 'FOUND' ? 'badge-found' : 'badge-lost')
+            );
+            lightboxBadge.style.position = 'static';
+
+            lightboxClaimLink.href = claimUrl;
+            lightboxClaimLink.textContent = isClaimed ? 'Claimed (View Details)' : 'Claim Item';
+            lightboxClaimLink.className = 'btn-claim' + (isClaimed ? ' claimed-btn' : '');
+
+            imageLightboxModal.style.display = 'flex';
+        }
+
+        function closeImageLightbox() {
+            imageLightboxModal.style.display = 'none';
+            lightboxImage.src = '';
+        }
+
+        function handleLightboxBackdropClick(event) {
+            if (event.target === imageLightboxModal) {
+                closeImageLightbox();
+            }
+        }
+
+        document.addEventListener('keydown', function(event) {
+            if (event.key === 'Escape' && imageLightboxModal && imageLightboxModal.style.display === 'flex') {
+                closeImageLightbox();
+            }
+        });
+
+        // ======================================================================
+        // REAL-TIME SEARCH & STATUS FILTER CONTROLLER (ALL / LOST / FOUND / CLAIMED)
+        // ======================================================================
+        const searchInput = document.getElementById('feedSearchInput');
+        const clearSearchBtn = document.getElementById('clearSearchBtn');
+        const filterPills = document.querySelectorAll('.filter-pill');
+        const itemCards = document.querySelectorAll('#itemsGrid .item-card');
+        const noMatchBox = document.getElementById('noMatchBox');
+        const resetFiltersBtn = document.getElementById('resetFiltersBtn');
+
+        let activeStatus = 'ALL';
+
+        function applyFeedFilters() {
+            if (!itemCards.length) return;
+
+            const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+            if (clearSearchBtn) {
+                clearSearchBtn.classList.toggle('visible', query.length > 0);
+            }
+
+            let visibleCount = 0;
+
+            itemCards.forEach(card => {
+                const title = card.dataset.title || '';
+                const location = card.dataset.location || '';
+                const status = (card.dataset.status || 'LOST').toUpperCase();
+
+                const matchesStatus = (activeStatus === 'ALL') || (status === activeStatus);
+                const matchesQuery = !query || title.includes(query) || location.includes(query) || status.toLowerCase().includes(query);
+
+                const showCard = matchesStatus && matchesQuery;
+                card.style.display = showCard ? 'flex' : 'none';
+                if (showCard) visibleCount++;
+            });
+
+            if (noMatchBox) {
+                noMatchBox.style.display = visibleCount === 0 ? 'block' : 'none';
+            }
+        }
+
+        if (searchInput) {
+            searchInput.addEventListener('input', applyFeedFilters);
+        }
+
+        if (clearSearchBtn && searchInput) {
+            clearSearchBtn.addEventListener('click', function() {
+                searchInput.value = '';
+                applyFeedFilters();
+                searchInput.focus();
+            });
+        }
+
+        filterPills.forEach(pill => {
+            pill.addEventListener('click', function() {
+                filterPills.forEach(btn => btn.classList.remove('active'));
+                this.classList.add('active');
+                activeStatus = this.dataset.status || 'ALL';
+                applyFeedFilters();
+            });
+        });
+
+        if (resetFiltersBtn) {
+            resetFiltersBtn.addEventListener('click', function() {
+                if (searchInput) searchInput.value = '';
+                activeStatus = 'ALL';
+                filterPills.forEach(btn => {
+                    btn.classList.toggle('active', btn.dataset.status === 'ALL');
+                });
+                applyFeedFilters();
+            });
         }
 
         // ======================================================================
@@ -1296,16 +1737,10 @@ if ($is_admin) {
         let startY = 0;
         let isDragging = false;
 
-        /**
-         * Applies translation (pan coordinates) and scale (zoom level) to the map image.
-         */
         function setTransform() {
             mapImage.style.transform = `translate(${pointX}px, ${pointY}px) scale(${scale})`;
         }
 
-        /**
-         * Resets the map image back to its default unzoomed state and centers position.
-         */
         function resetMapTransform() {
             isZoomed = false;
             scale = 1;
@@ -1315,13 +1750,11 @@ if ($is_admin) {
             setTransform();
         }
 
-        // Event Listener: Click to toggle zoom in or reset zoom
         mapWrapper.addEventListener('click', function(e) {
-            // Prevent toggling zoom if the user was actively dragging/panning
             if (isDragging) return;
 
             if (!isZoomed) {
-                scale = 2.5; // Set zoom magnification level (2.5x)
+                scale = 2.5;
                 isZoomed = true;
                 mapWrapper.classList.add('zoomed');
             } else {
@@ -1329,7 +1762,6 @@ if ($is_admin) {
             }
         });
 
-        // Event Listener: Mouse Dragging (Panning) across the map image when zoomed in
         mapImage.addEventListener('mousedown', function(e) {
             if (!isZoomed) return;
             e.preventDefault();
@@ -1337,9 +1769,6 @@ if ($is_admin) {
             startX = e.clientX - pointX;
             startY = e.clientY - pointY;
 
-            /**
-             * Updates image position coordinates as the mouse moves.
-             */
             function onMouseMove(e) {
                 isDragging = true;
                 pointX = e.clientX - startX;
@@ -1347,13 +1776,9 @@ if ($is_admin) {
                 setTransform();
             }
 
-            /**
-             * Cleans up mouse movement listeners when mouse button is released.
-             */
             function onMouseUp() {
                 window.removeEventListener('mousemove', onMouseMove);
                 window.removeEventListener('mouseup', onMouseUp);
-                // Slight delay to prevent immediate click toggle conflict after dragging
                 setTimeout(() => { isDragging = false; }, 50);
             }
 

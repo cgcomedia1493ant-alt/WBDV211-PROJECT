@@ -15,6 +15,8 @@ if (!$is_authenticated) {
 require_once __DIR__ . '/login/database.php';
 require_once __DIR__ . '/mailer.php';
 
+date_default_timezone_set('Asia/Manila');
+
 $message = '';
 $message_type = '';
 $item_name = trim($_GET['item'] ?? ($_POST['item_name'] ?? ''));
@@ -129,6 +131,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_claimed) {
                 $claim_id = $stmt->insert_id;
                 $stmt->close();
 
+                // Auto-increment 3-digit counter (001, 002, 003...)
+                $counter_file = __DIR__ . '/claim_counter.txt';
+                $last_num = is_file($counter_file) ? (int) trim((string) file_get_contents($counter_file)) : 0;
+                $next_num = $last_num + 1;
+                file_put_contents($counter_file, (string) $next_num);
+
+                $three_digits = str_pad((string) $next_num, 3, '0', STR_PAD_LEFT);
+                $date_code = date('Ymd');
+                $date_formatted = date('F d, Y');
+                $time_formatted = date('h:i A');
+                $reference_code = "CLM-{$date_code}-{$three_digits}";
+
                 // Derive display name from session or email prefix for the email greeting
                 $student_name = !empty($_SESSION['user_name'])
                     ? $_SESSION['user_name']
@@ -137,10 +151,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_claimed) {
                 $safeProof = nl2br(
                     htmlspecialchars($proof_details, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
                 );
+                $safeRef = htmlspecialchars($reference_code, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                $safeDate = htmlspecialchars($date_formatted, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                $safeTime = htmlspecialchars($time_formatted, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
                 $emailBody = "
-                    Your claim request (Reference <strong>#{$claim_id}</strong>) has been received and is currently
+                    Your claim request has been received and is currently
                     <strong>WAITING TO BE CHECKED / UNDER INVESTIGATION</strong>. We will send you another update shortly.<br><br>
+                    <strong>Reference Number:</strong> {$safeRef}<br>
+                    <strong>Date Submitted:</strong> {$safeDate}<br>
+                    <strong>Time Submitted:</strong> {$safeTime}<br><br>
                     <strong>Submitted Details:</strong><br>{$safeProof}<br><br>
                     Please wait for official approval before coming to pick up the item, and bring your valid OLFU Student ID.
                 ";
@@ -155,7 +175,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_claimed) {
                 );
 
                 if ($mail_sent) {
-                    $message = 'Claim request submitted successfully! An automated status email ("Waiting for Review") has been sent to your institutional email.';
+                    $message = 'Claim request submitted successfully! An automated status email with your reference number has been sent to your fatima email.';
                 } else {
                     $message = 'Claim request submitted successfully! Please proceed to the Security Desk for your claim verification status.';
                 }
