@@ -1,5 +1,5 @@
 <?php
-// Start user session to verify authentication status
+date_default_timezone_set('Asia/Manila');
 session_start();
 
 // Ensure either student/staff OR custodian admin is authenticated
@@ -10,8 +10,31 @@ if (!$is_authenticated) {
     exit();
 }
 
+require_once __DIR__ . '/backend/mailer.php';
+
+$data_file = __DIR__ . '/backend/admin/item_data.json';
+$items_data = file_exists($data_file) ? (json_decode(file_get_contents($data_file), true) ?: []) : [];
+
+// Build lightweight list of existing items for duplicate/match hints
+$existing_items_hint = [];
+foreach ($items_data as $fname => $meta) {
+    if (!is_array($meta)) {
+        continue;
+    }
+    $approval_state = strtolower((string) ($meta['approval_status'] ?? 'approved'));
+    if ($approval_state === 'rejected') {
+        continue;
+    }
+    $existing_items_hint[] = [
+        'item_name'   => (string) ($meta['item_name'] ?? ''),
+        'report_type' => strtoupper((string) ($meta['report_type'] ?? 'LOST')),
+        'location'    => (string) ($meta['location'] ?? 'OLFU Antipolo Campus'),
+    ];
+}
+
 $message = '';
 $message_type = '';
+$duplicate_warning_required = false;
 
 // Handle item report submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -19,6 +42,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $report_type  = (strtoupper($raw_status) === 'FOUND') ? 'FOUND' : 'LOST';
     $item_title   = trim($_POST['item_name'] ?? '');
     $raw_building = trim($_POST['building'] ?? '');
+    $confirm_dup  = !empty($_POST['confirm_duplicate']);
 
     // Check if custom building was provided via 'Others'
     if ($raw_building === 'Others') {
@@ -30,11 +54,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $location_detail = trim($_POST['location_detail'] ?? '');
     $full_location = !empty($location_detail) ? ($building . ' (' . $location_detail . ')') : $building;
 
+    $max_file_bytes = 5 * 1024 * 1024; // 5MB
+
+    // Check if an entry with the same item name and report type already exists
+    $norm_title = strtolower(preg_replace('/\s+/', ' ', $item_title));
+    $matched_existing = null;
+    if ($norm_title !== '') {
+        foreach ($existing_items_hint as $ex) {
+            $ex_norm = strtolower(preg_replace('/\s+/', ' ', trim($ex['item_name'])));
+            if ($ex_norm !== '' && $ex_norm === $norm_title && $ex['report_type'] === $report_type) {
+                $matched_existing = $ex;
+                break;
+            }
+        }
+    }
+
     if (empty($item_title) || empty($building)) {
         $message = 'Please provide the item name and designated campus building or area.';
         $message_type = 'error';
     } elseif (!isset($_FILES['item_image']) || $_FILES['item_image']['error'] !== UPLOAD_ERR_OK) {
         $message = 'Please attach a clear photo of the item for verification.';
+        $message_type = 'error';
+    } elseif ($_FILES['item_image']['size'] > $max_file_bytes) {
+        $message = 'Image file is too large. Maximum allowed size is 5MB.';
+        $message_type = 'error';
+    } elseif ($matched_existing !== null && !$confirm_dup) {
+        $duplicate_warning_required = true;
+        $message = 'A "' . htmlspecialchars($matched_existing['item_name'], ENT_QUOTES, 'UTF-8') . '" (' . $matched_existing['report_type'] . ') is already logged near ' . htmlspecialchars($matched_existing['location'], ENT_QUOTES, 'UTF-8') . '. Please check if it matches or tick the confirmation box below to publish as a separate report.';
         $message_type = 'error';
     } else {
         $upload_dir = 'uploads/';
@@ -46,10 +92,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $file_name = preg_replace('/[^a-zA-Z0-9_\.-]/', '_', basename($_FILES['item_image']['name']));
         $file_ext  = strtolower(pathinfo($file_name, PATHINFO_EXTENSION));
 
-        // Allowed formats without GIF
+        // Allowed formats without GIF + verify actual image content
         $allowed_exts = ['jpg', 'jpeg', 'png', 'webp'];
-        if (!in_array($file_ext, $allowed_exts)) {
-            $message = 'Invalid image format. Allowed formats: JPG, PNG, WEBP.';
+        $img_info = @getimagesize($file_tmp);
+
+        if (!in_array($file_ext, $allowed_exts) || $img_info === false) {
+            $message = 'Please upload a valid image file (JPG, PNG, or WEBP).';
             $message_type = 'error';
         } else {
             // Standardize saved name with timestamp prefix
@@ -58,17 +106,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $destination  = $upload_dir . $new_filename;
 
             if (move_uploaded_file($file_tmp, $destination)) {
-                // Persist item metadata to JSON so it reflects immediately on the feed and dashboard
-                $data_file = __DIR__ . '/backend/admin/item_data.json';
-                $items_data = file_exists($data_file) ? (json_decode(file_get_contents($data_file), true) ?: []) : [];
-
-                $reporter_id = $_SESSION['user_id'] ?? null;
+                $reporter_id    = $_SESSION['user_id'] ?? null;
                 $reporter_email = trim((string) ($_SESSION['user_email'] ?? ''));
-                $reporter_name = trim((string) ($_SESSION['user_name'] ?? (!empty($_SESSION['admin_logged_in']) ? 'Custodian' : '')));
+                $reporter_name  = trim((string) ($_SESSION['user_name'] ?? (!empty($_SESSION['admin_logged_in']) ? 'Custodian' : 'Student')));
 
                 $items_data[$new_filename] = [
                     'item_name'       => $item_title,
-                    'status'          => 'IN CUSTODY',
+                    'status'          => 'PENDING APPROVAL',
+                    'approval_status' => 'pending',
                     'report_type'     => $report_type,
                     'location'        => $full_location,
                     'user_id'         => $reporter_id,
@@ -85,7 +130,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['my_reported_files'][] = $new_filename;
                 }
 
-                $message = 'Item successfully logged to the campus recovery feed!';
+                // Send confirmation email to the reporter via PHPMailer
+                $student_mail_sent = false;
+                if ($reporter_email !== '' && filter_var($reporter_email, FILTER_VALIDATE_EMAIL)) {
+                    $student_mail_sent = sendReportPendingEmail(
+                        $reporter_email,
+                        $reporter_name,
+                        $item_title,
+                        $report_type,
+                        $full_location
+                    );
+                }
+
+                if ($student_mail_sent) {
+                    $message = 'Report submitted! A confirmation email has been sent to your inbox. Your item is for checking and waiting to be approved before going to the live feed.';
+                } else {
+                    $message = 'Report submitted! Your item is now for checking and waiting to be approved before appearing on the live feed.';
+                }
                 $message_type = 'success';
             } else {
                 $message = 'File upload failed. Please verify folder permissions.';
@@ -276,6 +337,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             font-size: 0.88rem;
             font-weight: 600;
             margin-bottom: 1.5rem;
+            word-break: break-word;
         }
 
         .alert-error {
@@ -288,6 +350,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             background: #ecfdf5;
             border: 1px solid #a7f3d0;
             color: #047857;
+        }
+
+        .match-hint-box {
+            background: #fffbeb;
+            border: 1px solid #fde68a;
+            color: #92400e;
+            padding: 0.7rem 0.9rem;
+            border-radius: 10px;
+            font-size: 0.8rem;
+            line-height: 1.45;
+            display: none;
+        }
+
+        .match-hint-box.visible {
+            display: block;
+        }
+
+        .confirm-dup-box {
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+            color: #991b1b;
+            padding: 0.75rem 0.9rem;
+            border-radius: 10px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            display: flex;
+            align-items: flex-start;
+            gap: 0.55rem;
+        }
+
+        .confirm-dup-box input[type="checkbox"] {
+            width: auto;
+            margin-top: 2px;
+            cursor: pointer;
         }
 
         .report-form {
@@ -416,7 +512,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             width: 100%;
         }
 
-        /* Responsive Breakpoints */
         @media screen and (max-width: 640px) {
             .form-row {
                 grid-template-columns: 1fr;
@@ -464,7 +559,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <section class="form-card">
             <div class="form-header">
                 <h1>Report a Belonging</h1>
-                <p>Submit item details and an image preview to log an entry into the campus lost and found registry.</p>
+                <p>Submit item details and a clear photo of the actual item. Submissions undergo admin approval before appearing on the campus feed.</p>
             </div>
 
             <?php if (!empty($message)): ?>
@@ -478,7 +573,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <div class="form-row">
                     <div class="form-group">
                         <label for="status">Report Status</label>
-                        <select id="status" name="status" required>
+                        <select id="status" name="status" onchange="checkExistingMatches()" required>
                             <option value="Lost">Lost Item (Missing Belonging)</option>
                             <option value="Found">Found Item (Recovered Belonging)</option>
                         </select>
@@ -491,9 +586,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             id="item_name" 
                             name="item_name" 
                             placeholder="e.g. Phone, Wallet, Tumbler..." 
+                            oninput="checkExistingMatches()"
                             required>
                     </div>
                 </div>
+
+                <div id="existingMatchHint" class="match-hint-box"></div>
 
                 <!-- Building & Spot Location Row -->
                 <div class="form-row">
@@ -547,13 +645,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             required>
                         <div class="dropzone-icon">📷</div>
                         <div class="dropzone-text">Click to browse or drag image here</div>
-                        <div class="dropzone-sub">Supported formats: JPG, PNG, WEBP (Max: 5MB)</div>
+                        <div class="dropzone-sub">Supported formats: JPG, PNG, WEBP (Max: 5MB • Actual item photo only)</div>
                         <div id="fileDisplay" class="file-selected-name"></div>
                     </div>
                 </div>
 
+                <?php if ($duplicate_warning_required): ?>
+                    <label class="confirm-dup-box">
+                        <input type="checkbox" name="confirm_duplicate" value="1" required>
+                        <span>I checked the feed and confirm this is a separate/new report rather than an item already listed.</span>
+                    </label>
+                <?php endif; ?>
+
                 <!-- Submit Button -->
-                <button type="submit" class="btn-submit">Publish Item to Campus Feed</button>
+                <button type="submit" class="btn-submit">Submit for Admin Approval</button>
             </form>
         </section>
     </main>
@@ -563,11 +668,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </footer>
 
     <script>
+        const existingItems = <?php echo json_encode($existing_items_hint, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+        const maxFileBytes = 5 * 1024 * 1024;
+
+        function checkExistingMatches() {
+            const hintBox = document.getElementById('existingMatchHint');
+            const titleVal = (document.getElementById('item_name').value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+            const statusVal = ((document.getElementById('status').value || 'Lost').toUpperCase() === 'FOUND') ? 'FOUND' : 'LOST';
+
+            if (!hintBox) return;
+
+            if (titleVal.length < 2 || !Array.isArray(existingItems)) {
+                hintBox.classList.remove('visible');
+                hintBox.innerHTML = '';
+                return;
+            }
+
+            const matches = existingItems.filter(item => {
+                const exName = (item.item_name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+                return exName && (exName === titleVal || exName.includes(titleVal) || titleVal.includes(exName));
+            });
+
+            if (matches.length > 0) {
+                const top = matches[0];
+                const sameTypeNote = (top.report_type === statusVal)
+                    ? ' A similar ' + top.report_type + ' report already exists.'
+                    : ' An item with a similar name is already in the registry (' + top.report_type + ').';
+                hintBox.innerHTML = '⚠️ <strong>Possible Existing Entry:</strong> "' + escapeHtml(top.item_name) + '" at <strong>' + escapeHtml(top.location) + '</strong>.' + sameTypeNote + ' You may want to check the <a href="index.php#itemsContainer" style="color: #78350f; font-weight: 700; text-decoration: underline;">Home Feed</a> first.';
+                hintBox.classList.add('visible');
+            } else {
+                hintBox.classList.remove('visible');
+                hintBox.innerHTML = '';
+            }
+        }
+
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
         function previewFilename(input) {
             const display = document.getElementById('fileDisplay');
             if (input.files && input.files.length > 0) {
-                display.innerText = 'Selected file: ' + input.files[0].name;
+                const file = input.files[0];
+                if (file.size > maxFileBytes) {
+                    display.style.color = '#b91c1c';
+                    display.innerText = 'File exceeds 5MB limit (' + file.name + '). Please choose a smaller image.';
+                    input.value = '';
+                    return;
+                }
+                display.style.color = 'var(--olfu-green)';
+                display.innerText = 'Selected file: ' + file.name;
             } else {
+                display.style.color = 'var(--olfu-green)';
                 display.innerText = '';
             }
         }

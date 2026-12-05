@@ -5,6 +5,7 @@
  * renders the responsive UI, and displays the real-time campus belongings feed.
  */
 
+date_default_timezone_set('Asia/Manila');
 session_start();
 
 $is_admin = !empty($_SESSION['admin_logged_in']);
@@ -56,6 +57,11 @@ if ($is_logged_in) {
             continue;
         }
         $fname_str = (string) $fname;
+        $approval_state = strtolower((string) ($meta['approval_status'] ?? 'approved'));
+        if ($approval_state === 'rejected') {
+            continue;
+        }
+
         $report_type = strtoupper((string) ($meta['report_type'] ?? 'LOST'));
         $meta_email = trim((string) ($meta['email'] ?? $meta['reporter_email'] ?? $meta['submitted_by_email'] ?? ''));
         $meta_name = trim((string) ($meta['reporter_name'] ?? $meta['submitted_by'] ?? ''));
@@ -73,6 +79,7 @@ if ($is_logged_in) {
             $clean_title = ucwords(str_replace('_', ' ', preg_replace('/^\d+_/', '', pathinfo($fname_str, PATHINFO_FILENAME))));
             $resolved_item_name = (string) ($meta['item_name'] ?? $clean_title);
             $img_candidate = __DIR__ . '/uploads/' . $fname_str;
+            $img_web_path = file_exists($img_candidate) ? ('uploads/' . $fname_str) : '';
             $raw_date = $meta['submitted_at'] ?? $meta['date_submitted'] ?? $meta['created_at'] ?? null;
 
             if (!empty($raw_date) && strtotime((string) $raw_date) !== false) {
@@ -83,7 +90,11 @@ if ($is_logged_in) {
                 $formatted_date = 'Submitted on record';
             }
 
-            $effective_status = $status_data[$fname_str] ?? ($meta['status'] ?? 'IN CUSTODY');
+            if ($approval_state === 'pending') {
+                $effective_status = 'PENDING APPROVAL';
+            } else {
+                $effective_status = $status_data[$fname_str] ?? ($meta['status'] ?? 'IN CUSTODY');
+            }
 
             $my_reports[] = [
                 'item_name' => $resolved_item_name,
@@ -92,6 +103,8 @@ if ($is_logged_in) {
                 'status' => strtoupper((string) $effective_status),
                 'date_label' => $formatted_date,
                 'notes' => $meta['description'] ?? $meta['remarks'] ?? '',
+                'img_url' => $img_web_path,
+                'is_approved' => ($approval_state === 'approved'),
                 'claim_url' => 'backend/claim_item.php?item=' . urlencode($resolved_item_name)
             ];
         }
@@ -1366,6 +1379,7 @@ if ($is_logged_in) {
         }
 
         .activity-pill.pending,
+        .activity-pill.pending.approval,
         .activity-pill.in.custody {
             background: #fef9c3;
             color: #854d0e;
@@ -1657,9 +1671,21 @@ if ($is_logged_in) {
                 <?php
                 $upload_dir = 'uploads/';
                 $images = glob($upload_dir . '*.{jpg,jpeg,png,webp}', GLOB_BRACE);
+                $approved_images = [];
 
-                if (!empty($images)):
+                if (!empty($images)) {
                     rsort($images);
+                    foreach ($images as $img_path) {
+                        $fn = basename($img_path);
+                        $meta = is_array($items_data[$fn] ?? null) ? $items_data[$fn] : [];
+                        $approval_state = strtolower((string) ($meta['approval_status'] ?? 'approved'));
+                        if ($approval_state === 'approved') {
+                            $approved_images[] = $img_path;
+                        }
+                    }
+                }
+
+                if (!empty($approved_images)):
                     $sample_buildings = [
                         'Vicente M. Santos Bldg (VMS)',
                         'Juliet Santos Bldg (JSB)',
@@ -1669,16 +1695,17 @@ if ($is_logged_in) {
                         'Athletics & Gym Center',
                     ];
 
-                    foreach ($images as $img_path):
+                    foreach ($approved_images as $img_path):
                         $filename     = basename($img_path);
-                        $display_name = preg_replace('/^\d+_/', '', pathinfo($filename, PATHINFO_FILENAME));
-                        $display_name = ucwords(str_replace('_', ' ', $display_name));
+                        $display_name = $items_data[$filename]['item_name'] ?? ucwords(str_replace('_', ' ', preg_replace('/^\d+_/', '', pathinfo($filename, PATHINFO_FILENAME))));
+                        $display_name = (string) $display_name;
 
                         $assigned_location = $items_data[$filename]['location'] ?? $sample_buildings[crc32($filename) % count($sample_buildings)];
                         $custody_status    = $status_data[$filename] ?? ($items_data[$filename]['status'] ?? 'IN CUSTODY');
                         $report_type       = strtoupper((string) ($items_data[$filename]['report_type'] ?? 'LOST'));
                         $is_claimed        = ($custody_status === 'CLAIMED');
-                        $is_own_lost_post  = in_array($filename, $owned_filenames, true) && ($report_type === 'LOST') && !$is_claimed;
+                        $is_own_post       = in_array($filename, $owned_filenames, true) && !$is_claimed;
+                        $own_post_label    = ($report_type === 'FOUND') ? 'Reported by You (Found)' : 'Reported by You (Lost)';
 
                         $norm_name = strtolower(trim($display_name));
                         $has_user_claimed = isset($user_claimed_items[$norm_name]);
@@ -1720,7 +1747,7 @@ if ($is_logged_in) {
                         <div
                             class="card-img-wrapper"
                             title="Click to view larger image"
-                            onclick="openImageLightbox(<?php echo htmlspecialchars(json_encode($img_path), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($display_name), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($badge_text), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($assigned_location), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($submitted_label), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($claim_url), ENT_QUOTES, 'UTF-8'); ?>, <?php echo $is_claimed ? 'true' : 'false'; ?>, <?php echo $is_own_lost_post ? 'true' : 'false'; ?>, <?php echo $has_user_claimed ? 'true' : 'false'; ?>)">
+                            onclick="openImageLightbox(<?php echo htmlspecialchars(json_encode($img_path), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($display_name), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($badge_text), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($assigned_location), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($submitted_label), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($claim_url), ENT_QUOTES, 'UTF-8'); ?>, <?php echo $is_claimed ? 'true' : 'false'; ?>, <?php echo $is_own_post ? 'true' : 'false'; ?>, <?php echo $has_user_claimed ? 'true' : 'false'; ?>, <?php echo htmlspecialchars(json_encode($own_post_label), ENT_QUOTES, 'UTF-8'); ?>, true)">
                             <img src="<?php echo htmlspecialchars($img_path); ?>" alt="<?php echo htmlspecialchars($display_name); ?>">
                         </div>
                         <div class="card-content">
@@ -1730,8 +1757,8 @@ if ($is_logged_in) {
                                 <span class="pin-icon">📍</span>
                                 <span class="building-name"><?php echo htmlspecialchars($assigned_location); ?></span>
                             </div>
-                            <?php if ($is_own_lost_post): ?>
-                                <div class="owner-post-tag">Reported by You (Lost)</div>
+                            <?php if ($is_own_post): ?>
+                                <div class="owner-post-tag"><?php echo htmlspecialchars($own_post_label); ?></div>
                             <?php elseif ($has_user_claimed && !$is_claimed): ?>
                                 <div class="owner-post-tag">Claim Requested (Pending)</div>
                             <?php else: ?>
@@ -1754,7 +1781,7 @@ if ($is_logged_in) {
                 else: 
                 ?>
                     <div class="glass-panel" style="grid-column: 1 / -1; text-align: center; padding: 4rem 1.5rem; border-radius: 14px; border: 2px dashed #cbd5e1;">
-                        <p style="color: #64748b; font-size: 1.1rem; margin-bottom: 0.5rem;">No lost or found items reported at the moment.</p>
+                        <p style="color: #64748b; font-size: 1.1rem; margin-bottom: 0.5rem;">No approved lost or found items on the live feed right now.</p>
                         <a href="report.php" style="color: var(--olfu-green); font-weight: 700; text-decoration: none;">Report an item now &rarr;</a>
                     </div>
                 <?php endif; ?>
@@ -1816,7 +1843,7 @@ if ($is_logged_in) {
         <div class="glass-panel modal-content">
             <button type="button" class="close-btn" onclick="closeMyActivityModal()" aria-label="Close my activity">&times;</button>
             <h3 style="color: var(--olfu-green); font-size: 1.2rem; font-weight: 800; margin-bottom: 0.25rem;">📋 My Reports &amp; Claims</h3>
-            <p style="font-size: 0.84rem; color: var(--text-secondary);">View the status of items you reported and recovery claims you submitted.</p>
+            <p style="font-size: 0.84rem; color: var(--text-secondary);">View the status of items you reported (including items waiting for approval) and recovery claims you submitted.</p>
 
             <div class="activity-tabs" role="tablist">
                 <button type="button" class="activity-tab-btn active" id="tabReportsBtn" onclick="switchActivityTab('reports')">
@@ -1835,7 +1862,7 @@ if ($is_logged_in) {
                             class="activity-entry clickable"
                             role="button"
                             tabindex="0"
-                            onclick="openActivityItemPreview(<?php echo htmlspecialchars(json_encode($rep['item_name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['claim_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['location'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['date_label'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>)"
+                            onclick="openActivityItemPreview(<?php echo htmlspecialchars(json_encode($rep['item_name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['claim_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['location'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['date_label'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['img_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo !empty($rep['is_approved']) ? 'true' : 'false'; ?>)"
                             onkeydown="if(event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">
                             <div class="activity-entry-top">
                                 <strong style="font-size: 0.95rem; color: var(--text-primary);"><?php echo htmlspecialchars($rep['item_name']); ?></strong>
@@ -1849,7 +1876,9 @@ if ($is_logged_in) {
                             <?php if (!empty($rep['notes'])): ?>
                                 <p style="font-size: 0.8rem; color: #475569; margin-top: 2px;"><?php echo htmlspecialchars($rep['notes']); ?></p>
                             <?php endif; ?>
-                            <div class="activity-entry-action">Open item details &rarr;</div>
+                            <div class="activity-entry-action">
+                                <?php echo !empty($rep['is_approved']) ? 'Open item details →' : 'For checking & waiting for approval (Click to preview) →'; ?>
+                            </div>
                         </div>
                     <?php endforeach; ?>
                 <?php else: ?>
@@ -1867,7 +1896,7 @@ if ($is_logged_in) {
                             class="activity-entry clickable"
                             role="button"
                             tabindex="0"
-                            onclick="openActivityItemPreview(<?php echo htmlspecialchars(json_encode($clm['item_name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['claim_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['location'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['date_label'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>)"
+                            onclick="openActivityItemPreview(<?php echo htmlspecialchars(json_encode($clm['item_name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['claim_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['location'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['date_label'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, '', true)"
                             onkeydown="if(event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">
                             <div class="activity-entry-top">
                                 <strong style="font-size: 0.95rem; color: var(--text-primary);"><?php echo htmlspecialchars($clm['item_name']); ?></strong>
@@ -1901,7 +1930,7 @@ if ($is_logged_in) {
                 <h3 id="lightboxTitle" style="color: var(--text-primary); font-size: 1.2rem; font-weight: 800; text-transform: capitalize;">Item Preview</h3>
             </div>
 
-            <div class="lightbox-img-box">
+            <div class="lightbox-img-box" id="lightboxImgBox">
                 <img id="lightboxImage" src="" alt="Expanded item preview">
             </div>
 
@@ -1917,7 +1946,7 @@ if ($is_logged_in) {
                 Claim Item
             </a>
             <div id="lightboxOwnerTag" class="owner-post-tag" style="display: none;">
-                Reported by You (Lost)
+                Reported by You
             </div>
         </div>
     </div>
@@ -2057,6 +2086,7 @@ if ($is_logged_in) {
         }
 
         const imageLightboxModal = document.getElementById('imageLightboxModal');
+        const lightboxImgBox = document.getElementById('lightboxImgBox');
         const lightboxImage = document.getElementById('lightboxImage');
         const lightboxTitle = document.getElementById('lightboxTitle');
         const lightboxBadge = document.getElementById('lightboxBadge');
@@ -2065,9 +2095,15 @@ if ($is_logged_in) {
         const lightboxClaimLink = document.getElementById('lightboxClaimLink');
         const lightboxOwnerTag = document.getElementById('lightboxOwnerTag');
 
-        function openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed, isOwnLostPost, hasUserClaimed = false) {
-            lightboxImage.src = imgSrc;
-            lightboxImage.alt = title;
+        function openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed, isOwnPost, hasUserClaimed = false, ownPostLabel = 'Reported by You', isApproved = true) {
+            if (imgSrc) {
+                lightboxImage.src = imgSrc;
+                lightboxImage.alt = title;
+                lightboxImgBox.style.display = 'flex';
+            } else {
+                lightboxImage.src = '';
+                lightboxImgBox.style.display = 'none';
+            }
             lightboxTitle.textContent = title;
             lightboxLocation.textContent = location;
             lightboxTimestamp.textContent = '🕒 ' + timestamp;
@@ -2081,9 +2117,13 @@ if ($is_logged_in) {
             );
             lightboxBadge.style.position = 'static';
 
-            if (isOwnLostPost) {
+            if (!isApproved) {
                 lightboxClaimLink.style.display = 'none';
-                lightboxOwnerTag.textContent = 'Reported by You (Lost)';
+                lightboxOwnerTag.textContent = 'Pending Admin Approval — Not Yet on Live Feed';
+                lightboxOwnerTag.style.display = 'block';
+            } else if (isOwnPost) {
+                lightboxClaimLink.style.display = 'none';
+                lightboxOwnerTag.textContent = ownPostLabel;
                 lightboxOwnerTag.style.display = 'block';
             } else if (hasUserClaimed && !isClaimed) {
                 lightboxClaimLink.style.display = 'none';
@@ -2172,10 +2212,10 @@ if ($is_logged_in) {
             return null;
         }
 
-        function openActivityItemPreview(itemName, fallbackUrl, fallbackLocation, fallbackDate, fallbackStatus) {
+        function openActivityItemPreview(itemName, fallbackUrl, fallbackLocation, fallbackDate, fallbackStatus, fallbackImg = '', isApproved = true) {
             closeMyActivityModal();
 
-            const matchedCard = findMatchingFeedCard(itemName);
+            const matchedCard = isApproved ? findMatchingFeedCard(itemName) : null;
             if (matchedCard) {
                 const imgEl = matchedCard.querySelector('.card-img-wrapper img');
                 const titleEl = matchedCard.querySelector('.card-content h3');
@@ -2183,21 +2223,38 @@ if ($is_logged_in) {
                 const timeEl = matchedCard.querySelector('.card-content .submitted-timestamp');
                 const ownerTag = matchedCard.querySelector('.card-content .owner-post-tag');
 
-                const imgSrc = imgEl ? imgEl.getAttribute('src') : '';
+                const imgSrc = imgEl ? imgEl.getAttribute('src') : (fallbackImg || '');
                 const title = titleEl ? titleEl.textContent.trim() : (itemName || 'Item');
                 const status = (matchedCard.dataset.status || fallbackStatus || 'LOST').toUpperCase();
                 const location = locEl ? locEl.textContent.trim() : (fallbackLocation || 'OLFU Antipolo Campus');
                 const timestamp = timeEl ? timeEl.textContent.replace(/^🕒\s*/, '').trim() : (fallbackDate || 'Submitted on record');
                 const claimUrl = fallbackUrl || ('backend/claim_item.php?item=' + encodeURIComponent(title));
                 const isClaimed = status === 'CLAIMED';
-                const tagText = ownerTag ? ownerTag.textContent.trim().toLowerCase() : '';
-                const isOwnLostPost = tagText.includes('reported by you');
-                const hasUserClaimed = tagText.includes('claim requested');
+                const tagText = ownerTag ? ownerTag.textContent.trim() : '';
+                const isOwnPost = tagText.toLowerCase().includes('reported by you');
+                const hasUserClaimed = tagText.toLowerCase().includes('claim requested');
+                const ownPostLabel = isOwnPost ? tagText : 'Reported by You';
 
-                if (imgSrc) {
-                    openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed, isOwnLostPost, hasUserClaimed);
-                    return;
-                }
+                openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed, isOwnPost, hasUserClaimed, ownPostLabel, true);
+                return;
+            }
+
+            const normStatus = (fallbackStatus || 'PENDING APPROVAL').toUpperCase();
+            if (!isApproved || normStatus === 'PENDING APPROVAL') {
+                openImageLightbox(
+                    fallbackImg || '',
+                    itemName || 'Item',
+                    normStatus,
+                    fallbackLocation || 'OLFU Antipolo Campus',
+                    fallbackDate || 'Submitted on record',
+                    '',
+                    false,
+                    true,
+                    false,
+                    'Pending Admin Approval — Not Yet on Live Feed',
+                    false
+                );
+                return;
             }
 
             if (fallbackUrl) {

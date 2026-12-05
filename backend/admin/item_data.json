@@ -1,46 +1,125 @@
 {
     "1791508307_cat.jpeg": {
-        "status": "IN CUSTODY"
+        "status": "IN CUSTODY",
+        "approval_status": "approved"
     },
     "1789569023_glasses.jpg": {
-        "status": "IN CUSTODY"
+        "status": "IN CUSTODY",
+        "approval_status": "approved"
     },
     "1789569049_wallet.jpg": {
-        "status": "IN CUSTODY"
+        "status": "IN CUSTODY",
+        "approval_status": "approved"
     },
     "1792134705_Phone.jpg": {
         "status": "IN CUSTODY",
+        "approval_status": "approved",
         "report_type": "LOST",
         "location": "Athletics & Gym Center (Stage)"
     },
     "1796440265_Ball.jpg": {
         "status": "IN CUSTODY",
+        "approval_status": "approved",
         "report_type": "FOUND",
         "location": "Juliet Santos Bldg (JSB) (Sa tapad ng gilid ng upuan)"
     },
     "1796454760_Airpods.jpg": {
         "status": "IN CUSTODY",
+        "approval_status": "approved",
         "report_type": "LOST",
         "location": "Juliet Santos Bldg (JSB) (Na sa ilalim, room 202)"
     },
     "1796464214_Charger.jpg": {
         "status": "IN CUSTODY",
+        "approval_status": "approved",
         "report_type": "FOUND",
         "location": "Athletics & Gym Center (Sa dulo ng CR)"
     },
     "1796464943_Pen.jpg": {
         "status": "IN CUSTODY",
+        "approval_status": "approved",
         "report_type": "LOST",
         "location": "San Pedro Calungsod Bldg (SPCB) (Sa gilid ng table)"
     },
     "1796465620_Wallet.jpg": {
         "item_name": "Wallet",
         "status": "IN CUSTODY",
+        "approval_status": "approved",
         "report_type": "LOST",
         "location": "St. John the Baptist Hall (SJBH) (Sa gilid ng table)",
         "user_id": 1,
         "reporter_email": "cgcomedia1493ant@student.fatima.edu.ph",
         "reporter_name": "Cloue Comedia",
         "submitted_at": "2026-12-05T11:13:40+01:00"
+    },
+    "1796469211_Hat.jpg": {
+        "item_name": "Hat",
+        "status": "IN CUSTODY",
+        "approval_status": "approved",
+        "report_type": "FOUND",
+        "location": "St. Catherine Hall (SCH) (Sa tapad ng gilid ng upuan)",
+        "user_id": 1,
+        "reporter_email": "cgcomedia1493ant@student.fatima.edu.ph",
+        "reporter_name": "Cloue Comedia",
+        "submitted_at": "2026-12-05T12:13:31+01:00"
+    },
+    "1796469545_Arduino.jpg": {
+        "item_name": "Arduino",
+        "status": "IN CUSTODY",
+        "approval_status": "approved",
+        "report_type": "LOST",
+        "location": "St. John the Baptist Hall (SJBH) (Sa gilid ng table)",
+        "user_id": 1,
+        "reporter_email": "cgcomedia1493ant@student.fatima.edu.ph",
+        "reporter_name": "Cloue Comedia",
+        "submitted_at": "2026-12-05T12:19:05+01:00"
+    },
+    "1796474059_Bag.jpg": {
+        "item_name": "Bag",
+        "status": "IN CUSTODY",
+        "approval_status": "approved",
+        "report_type": "FOUND",
+        "location": "Vicente M. Santos Bldg (VMS) (Sa gilid ng upuan)",
+        "user_id": 1,
+        "reporter_email": "cgcomedia1493ant@student.fatima.edu.ph",
+        "reporter_name": "Cloue Comedia",
+        "submitted_at": "2026-12-05T13:34:19+01:00",
+        "approved_at": "2026-12-05T13:36:53+01:00"
+    },
+    "1796475012_ID.jpg": {
+        "item_name": "ID",
+        "status": "REJECTED",
+        "approval_status": "rejected",
+        "report_type": "FOUND",
+        "location": "Vicente M. Santos Bldg (VMS) (Sa gilid ng table)",
+        "user_id": 1,
+        "reporter_email": "cgcomedia1493ant@student.fatima.edu.ph",
+        "reporter_name": "Cloue Comedia",
+        "submitted_at": "2026-12-05T13:50:12+01:00",
+        "reviewed_at": "2026-12-05T13:50:50+01:00"
+    },
+    "1796475419_ID.jpg": {
+        "item_name": "ID",
+        "status": "REJECTED",
+        "approval_status": "rejected",
+        "report_type": "FOUND",
+        "location": "Vicente M. Santos Bldg (VMS) (Sa gilid ng upuan)",
+        "user_id": 1,
+        "reporter_email": "cgcomedia1493ant@student.fatima.edu.ph",
+        "reporter_name": "Cloue Comedia",
+        "submitted_at": "2026-12-05T13:56:59+01:00",
+        "reviewed_at": "2026-12-05T13:57:42+01:00"
+    },
+    "1796475590_ID.jpg": {
+        "item_name": "ID",
+        "status": "IN CUSTODY",
+        "approval_status": "approved",
+        "report_type": "LOST",
+        "location": "Vicente M. Santos Bldg (VMS) (Sa gilid ng table)",
+        "user_id": 1,
+        "reporter_email": "cgcomedia1493ant@student.fatima.edu.ph",
+        "reporter_name": "Cloue Comedia",
+        "submitted_at": "2026-12-05T13:59:50+01:00",
+        "approved_at": "2026-12-05T14:00:44+01:00"
     }
 }
