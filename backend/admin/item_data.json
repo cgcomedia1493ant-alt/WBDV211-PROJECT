@@ -1,0 +1,26 @@
+{
+    "1791508307_cat.jpeg": {
+        "status": "IN CUSTODY"
+    },
+    "1789569023_glasses.jpg": {
+        "status": "IN CUSTODY"
+    },
+    "1789569049_wallet.jpg": {
+        "status": "IN CUSTODY"
+    },
+    "1792134705_Phone.jpg": {
+        "status": "IN CUSTODY",
+        "report_type": "LOST",
+        "location": "Athletics & Gym Center (Stage)"
+    },
+    "1796440265_Ball.jpg": {
+        "status": "IN CUSTODY",
+        "report_type": "FOUND",
+        "location": "Juliet Santos Bldg (JSB) (Sa tapad ng gilid ng upuan)"
+    },
+    "1796454760_Airpods.jpg": {
+        "status": "IN CUSTODY",
+        "report_type": "LOST",
+        "location": "Juliet Santos Bldg (JSB) (Na sa ilalim, room 202)"
+    }
+}
