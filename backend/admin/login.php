@@ -20,7 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'desk@fatima.edu.ph'
         ];
 
-        // Allowed passwords stored as SHA-1 hashes (equivalent to 'fatima123' and 'admin123')
+        // Allowed passwords stored as SHA-1 hashes
         $valid_password_hashes = [
             sha1('fatima123'),
             sha1('admin123')
@@ -46,19 +46,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- iPhone viewport-fit support -->
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Campus Custodian Portal - OLFU</title>
-    <!-- Shared login layout and form styling (same version as student login) -->
+    <!-- Shared login layout and form styling -->
     <link rel="stylesheet" href="../../frontend/css/login.css?v=8">
     <style>
-        /* Lock viewport height and disable scrolling on desktop just like student login */
+        /* Use dynamic viewport height and allow scroll on short mobile screens so keyboard won't cut off fields */
         html, body {
-            height: 100vh;
-            overflow: hidden;
+            min-height: 100vh;
+            min-height: 100dvh;
+            overflow-x: hidden;
         }
 
-        /* Exact same emerald gradient and campus background as student login */
+        /* Exact same emerald gradient and campus background */
         body {
             background-color: #002e17;
             background-image: linear-gradient(135deg, rgba(0, 77, 38, 0.85) 0%, rgba(0, 46, 23, 0.92) 100%),
@@ -67,12 +69,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             background-size: cover;
             background-repeat: no-repeat;
             background-attachment: fixed;
+            padding: calc(1rem + env(safe-area-inset-top)) 1rem calc(1rem + env(safe-area-inset-bottom));
         }
 
-        /* Slightly tighter vertical padding so the extra badge fits comfortably with zero scroll */
         .login-card {
             padding: 1.85rem 1.5rem;
             max-width: 410px;
+            width: 100%;
+        }
+
+        /* 16px input font-size prevents iOS Safari auto-zoom on focus */
+        .login-card input {
+            font-size: 16px;
         }
 
         .login-sub {
@@ -93,12 +101,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             border: 1px solid #fde68a;
         }
 
-        /* Allow vertical scroll only on very short mobile screens */
-        @media screen and (max-height: 620px) {
-            html, body {
-                height: auto;
-                min-height: 100vh;
-                overflow-y: auto;
+        @media screen and (max-width: 480px) {
+            .login-card {
+                padding: 1.5rem 1.15rem;
+                border-radius: 16px;
             }
         }
     </style>

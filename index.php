@@ -1,10 +1,5 @@
 <?php
-/**
- * OLFU Antipolo Lost & Found Portal - Main Landing Page
- * This file handles user sessions, authentication status verification,
- * renders the responsive UI, and displays the real-time campus belongings feed.
- */
-
+// Session and authentication setup
 date_default_timezone_set('Asia/Manila');
 session_start();
 
@@ -19,6 +14,7 @@ if (!is_array($session_reported_files)) {
     $session_reported_files = [];
 }
 
+// User display name and initials
 if ($is_admin) {
     $user_display = 'Custodian';
     $first_name = 'Custodian';
@@ -41,6 +37,7 @@ if ($is_admin) {
     $user_initials = '';
 }
 
+// Load JSON item metadata and status files
 $data_file = __DIR__ . '/backend/admin/item_data.json';
 $status_file = __DIR__ . '/backend/admin/item_status.json';
 $items_data = file_exists($data_file) ? (json_decode(file_get_contents($data_file), true) ?: []) : [];
@@ -50,66 +47,11 @@ $my_reports = [];
 $my_claims = [];
 $owned_filenames = [];
 $user_claimed_items = [];
+$pending_claim_ids = [];
 
+// Load user reports and database claim records
 if ($is_logged_in) {
-    foreach ($items_data as $fname => $meta) {
-        if (!is_array($meta)) {
-            continue;
-        }
-        $fname_str = (string) $fname;
-        $approval_state = strtolower((string) ($meta['approval_status'] ?? 'approved'));
-        if ($approval_state === 'rejected') {
-            continue;
-        }
-
-        $report_type = strtoupper((string) ($meta['report_type'] ?? 'LOST'));
-        $meta_email = trim((string) ($meta['email'] ?? $meta['reporter_email'] ?? $meta['submitted_by_email'] ?? ''));
-        $meta_name = trim((string) ($meta['reporter_name'] ?? $meta['submitted_by'] ?? ''));
-        $meta_uid = $meta['user_id'] ?? null;
-
-        $matches_user = (
-            ($current_user_id !== null && $meta_uid !== null && (string) $meta_uid === (string) $current_user_id)
-            || ($current_user_email !== '' && $meta_email !== '' && strcasecmp($meta_email, $current_user_email) === 0)
-            || ($user_display !== null && $meta_name !== '' && strcasecmp($meta_name, $user_display) === 0)
-            || in_array($fname_str, $session_reported_files, true)
-        );
-
-        if ($matches_user) {
-            $owned_filenames[] = $fname_str;
-            $clean_title = ucwords(str_replace('_', ' ', preg_replace('/^\d+_/', '', pathinfo($fname_str, PATHINFO_FILENAME))));
-            $resolved_item_name = (string) ($meta['item_name'] ?? $clean_title);
-            $img_candidate = __DIR__ . '/uploads/' . $fname_str;
-            $img_web_path = file_exists($img_candidate) ? ('uploads/' . $fname_str) : '';
-            $raw_date = $meta['submitted_at'] ?? $meta['date_submitted'] ?? $meta['created_at'] ?? null;
-
-            if (!empty($raw_date) && strtotime((string) $raw_date) !== false) {
-                $formatted_date = date('M j, Y • g:i A', strtotime((string) $raw_date));
-            } elseif (file_exists($img_candidate) && filemtime($img_candidate) !== false) {
-                $formatted_date = date('M j, Y • g:i A', filemtime($img_candidate));
-            } else {
-                $formatted_date = 'Submitted on record';
-            }
-
-            if ($approval_state === 'pending') {
-                $effective_status = 'PENDING APPROVAL';
-            } else {
-                $effective_status = $status_data[$fname_str] ?? ($meta['status'] ?? 'IN CUSTODY');
-            }
-
-            $my_reports[] = [
-                'item_name' => $resolved_item_name,
-                'report_type' => $report_type,
-                'location' => $meta['location'] ?? 'OLFU Antipolo Campus',
-                'status' => strtoupper((string) $effective_status),
-                'date_label' => $formatted_date,
-                'notes' => $meta['description'] ?? $meta['remarks'] ?? '',
-                'img_url' => $img_web_path,
-                'is_approved' => ($approval_state === 'approved'),
-                'claim_url' => 'backend/claim_item.php?item=' . urlencode($resolved_item_name)
-            ];
-        }
-    }
-
+    // Database connection lookup for user claims
     $db_candidates = [
         __DIR__ . '/backend/db.php',
         __DIR__ . '/backend/config/db.php',
@@ -174,8 +116,9 @@ if ($is_logged_in) {
                     if ($stmt->execute()) {
                         $res = $stmt->get_result();
                         while ($row = $res->fetch_assoc()) {
+                            $claim_id_val = isset($row['id']) ? (int) $row['id'] : 0;
                             $item_val = (string) ($row['item_name'] ?? $row['item'] ?? $row['item_title'] ?? 'Claimed Item');
-                            $status_val = strtoupper((string) ($row['status'] ?? $row['claim_status'] ?? 'PENDING'));
+                            $status_val = strtoupper(trim((string) ($row['status'] ?? $row['claim_status'] ?? 'PENDING')));
                             $loc_val = $row['location'] ?? $row['building'] ?? 'Main Security Desk (Gate 1)';
                             $proof_val = $row['proof_details'] ?? $row['description'] ?? $row['notes'] ?? '';
                             $date_raw = $row['created_at'] ?? $row['submitted_at'] ?? $row['date_claimed'] ?? null;
@@ -183,12 +126,17 @@ if ($is_logged_in) {
                                 ? date('M j, Y • g:i A', strtotime((string) $date_raw))
                                 : 'Logged in system';
 
+                            // Ignore rejected and cancelled claims so the user can re-claim if still available
                             $normalized_item = strtolower(trim($item_val));
-                            if ($normalized_item !== '' && $status_val !== 'REJECTED') {
+                            if ($normalized_item !== '' && !in_array($status_val, ['REJECTED', 'CANCELLED'], true)) {
                                 $user_claimed_items[$normalized_item] = $status_val;
+                                if ($status_val === 'PENDING' && $claim_id_val > 0 && !isset($pending_claim_ids[$normalized_item])) {
+                                    $pending_claim_ids[$normalized_item] = $claim_id_val;
+                                }
                             }
 
                             $my_claims[] = [
+                                'id' => $claim_id_val,
                                 'item_name' => $item_val,
                                 'status' => $status_val,
                                 'location' => (string) $loc_val,
@@ -203,16 +151,78 @@ if ($is_logged_in) {
             }
         }
     }
+
+    // Build list of reports owned by the active user
+    foreach ($items_data as $fname => $meta) {
+        if (!is_array($meta)) {
+            continue;
+        }
+        $fname_str = (string) $fname;
+        $approval_state = strtolower((string) ($meta['approval_status'] ?? 'approved'));
+        if ($approval_state === 'rejected' || $approval_state === 'archived' || !empty($meta['is_archived'])) {
+            continue;
+        }
+
+        $report_type = strtoupper((string) ($meta['report_type'] ?? 'LOST'));
+        $meta_email = trim((string) ($meta['email'] ?? $meta['reporter_email'] ?? $meta['submitted_by_email'] ?? ''));
+        $meta_name = trim((string) ($meta['reporter_name'] ?? $meta['submitted_by'] ?? ''));
+        $meta_uid = $meta['user_id'] ?? null;
+
+        $matches_user = (
+            ($current_user_id !== null && $meta_uid !== null && (string) $meta_uid === (string) $current_user_id)
+            || ($current_user_email !== '' && $meta_email !== '' && strcasecmp($meta_email, $current_user_email) === 0)
+            || ($user_display !== null && $meta_name !== '' && strcasecmp($meta_name, $user_display) === 0)
+            || in_array($fname_str, $session_reported_files, true)
+        );
+
+        if ($matches_user) {
+            $owned_filenames[] = $fname_str;
+            $clean_title = ucwords(str_replace('_', ' ', preg_replace('/^\d+_/', '', pathinfo($fname_str, PATHINFO_FILENAME))));
+            $resolved_item_name = (string) ($meta['item_name'] ?? $clean_title);
+            $img_candidate = __DIR__ . '/uploads/' . $fname_str;
+            $img_web_path = file_exists($img_candidate) ? ('uploads/' . $fname_str) : '';
+            $raw_date = $meta['submitted_at'] ?? $meta['date_submitted'] ?? $meta['created_at'] ?? null;
+
+            if (!empty($raw_date) && strtotime((string) $raw_date) !== false) {
+                $formatted_date = date('M j, Y • g:i A', strtotime((string) $raw_date));
+            } elseif (file_exists($img_candidate) && filemtime($img_candidate) !== false) {
+                $formatted_date = date('M j, Y • g:i A', filemtime($img_candidate));
+            } else {
+                $formatted_date = 'Submitted on record';
+            }
+
+            if ($approval_state === 'pending') {
+                $effective_status = 'PENDING APPROVAL';
+            } else {
+                $effective_status = $status_data[$fname_str] ?? ($meta['status'] ?? 'IN CUSTODY');
+            }
+
+            $my_reports[] = [
+                'filename' => $fname_str,
+                'item_name' => $resolved_item_name,
+                'report_type' => $report_type,
+                'location' => $meta['location'] ?? 'OLFU Antipolo Campus',
+                'status' => strtoupper((string) $effective_status),
+                'date_label' => $formatted_date,
+                'notes' => $meta['description'] ?? $meta['remarks'] ?? '',
+                'img_url' => $img_web_path,
+                'is_approved' => ($approval_state === 'approved'),
+                'claim_url' => 'backend/claim_item.php?item=' . urlencode($resolved_item_name)
+            ];
+        }
+    }
 }
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- Document metadata and title -->
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>OLFU Antipolo - Lost & Found Portal</title>
 
     <style>
+        /* Theme variables and base reset */
         :root {
             --olfu-green: #005a36;
             --olfu-hover: #004428;
@@ -230,6 +240,7 @@ if ($is_logged_in) {
             padding: 0;
             box-sizing: border-box;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            -webkit-tap-highlight-color: transparent;
         }
 
         html, body {
@@ -240,8 +251,9 @@ if ($is_logged_in) {
             min-height: 100vh;
         }
 
+        /* Glass panel and badge styles */
         .glass-panel {
-            background: rgba(255, 255, 255, 0.92) !important;
+            background: rgba(255, 255, 255, 0.94) !important;
             backdrop-filter: blur(14px) saturate(180%);
             -webkit-backdrop-filter: blur(14px) saturate(180%);
             border: 1px solid rgba(226, 232, 240, 0.9) !important;
@@ -256,9 +268,10 @@ if ($is_logged_in) {
             color: #ffffff;
         }
 
+        /* Top navigation bar and brand link */
         .navbar {
             background: linear-gradient(135deg, rgba(1, 88, 25, 0.98) 0%, rgba(4, 109, 9, 0.99) 100%);
-            padding: 0.85rem 0;
+            padding: calc(0.75rem + env(safe-area-inset-top)) 0 0.75rem;
             box-shadow: 0 4px 15px rgba(0,0,0,0.15);
             position: fixed;
             top: 0;
@@ -276,18 +289,21 @@ if ($is_logged_in) {
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 0.65rem;
         }
 
         .brand-link {
             display: flex;
             align-items: center;
-            gap: 12px;
+            gap: 10px;
             text-decoration: none;
+            min-width: 0;
+            flex: 1 1 auto;
         }
 
         .logo-circle {
-            width: 48px;
-            height: 48px;
+            width: 46px;
+            height: 46px;
             background: #ffffff;
             border-radius: 50%;
             display: flex;
@@ -301,8 +317,8 @@ if ($is_logged_in) {
         }
 
         .brand-logo {
-            width: 38px;
-            height: 38px;
+            width: 36px;
+            height: 36px;
             object-fit: contain;
             transition: all 0.2s ease;
         }
@@ -311,30 +327,32 @@ if ($is_logged_in) {
             display: flex;
             align-items: center;
             gap: 10px;
+            min-width: 0;
         }
 
         .brand-stacked {
             display: flex;
             flex-direction: column;
-            gap: 4px;
+            gap: 3px;
+            min-width: 0;
         }
 
         .brand-line-top {
             font-family: "Times New Roman", Times, Georgia, serif;
-            font-size: 1.06rem;
+            font-size: 1.04rem;
             font-weight: 500;
-            letter-spacing: 1.2px;
+            letter-spacing: 1.1px;
             color: #ffffff;
-            line-height: 1.0;
+            line-height: 1.05;
             text-transform: uppercase;
             white-space: nowrap;
         }
 
         .brand-line-bottom {
             font-family: "Times New Roman", Times, Georgia, serif;
-            font-size: 1.06rem;
+            font-size: 1.04rem;
             font-weight: 700;
-            letter-spacing: 3.0px;
+            letter-spacing: 2.8px;
             color: #ffffff;
             line-height: 1;
             text-transform: uppercase;
@@ -356,10 +374,11 @@ if ($is_logged_in) {
             white-space: nowrap;
         }
 
+        /* User profile chip and dropdown menu */
         .nav-right {
             display: flex;
             align-items: center;
-            gap: 0.85rem;
+            gap: 0.55rem;
             flex-shrink: 0;
             position: relative;
         }
@@ -371,12 +390,12 @@ if ($is_logged_in) {
         .user-greeting-chip {
             display: inline-flex;
             align-items: center;
-            gap: 8px;
+            gap: 7px;
             background: rgba(255, 255, 255, 0.15);
             backdrop-filter: blur(8px);
             -webkit-backdrop-filter: blur(8px);
             border: 1px solid rgba(255, 255, 255, 0.3);
-            padding: 5px 14px 5px 6px;
+            padding: 5px 12px 5px 5px;
             border-radius: 20px;
             color: #ffffff;
             cursor: pointer;
@@ -416,7 +435,7 @@ if ($is_logged_in) {
         }
 
         .user-name-title {
-            font-size: 0.88rem;
+            font-size: 0.86rem;
             font-weight: 700;
             color: #ffffff;
             white-space: nowrap;
@@ -448,7 +467,7 @@ if ($is_logged_in) {
             position: absolute;
             top: calc(100% + 8px);
             right: 0;
-            min-width: 225px;
+            min-width: 220px;
             background: #ffffff;
             border: 1px solid #e2e8f0;
             border-radius: 12px;
@@ -470,7 +489,7 @@ if ($is_logged_in) {
             display: flex;
             align-items: center;
             gap: 8px;
-            padding: 0.6rem 0.75rem;
+            padding: 0.65rem 0.75rem;
             border-radius: 8px;
             text-decoration: none;
             font-size: 0.84rem;
@@ -523,14 +542,16 @@ if ($is_logged_in) {
             color: #ffffff;
             text-decoration: none;
             font-weight: 700;
-            font-size: 0.88rem;
+            font-size: 0.85rem;
             padding: 0.42rem 0.85rem;
-            background: rgba(255, 255, 255, 0.15);
-            border: 1px solid rgba(255, 255, 255, 0.32);
+            background: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.34);
             border-radius: 8px;
             display: inline-flex;
             align-items: center;
+            justify-content: center;
             gap: 5px;
+            white-space: nowrap;
             transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
         }
 
@@ -552,6 +573,7 @@ if ($is_logged_in) {
             .burger-btn { padding: 8px 10px; }
         }
 
+        /* Burger button and slide-out sidebar drawer */
         .burger-btn {
             background: rgba(255, 255, 255, 0.15);
             border: 1.5px solid rgba(255, 255, 255, 0.35);
@@ -571,7 +593,7 @@ if ($is_logged_in) {
         }
 
         .burger-bar {
-            width: 20px;
+            width: 19px;
             height: 2px;
             background-color: #ffffff;
             border-radius: 2px;
@@ -582,8 +604,10 @@ if ($is_logged_in) {
             inset: 0;
             background: rgba(0, 0, 0, 0.5);
             backdrop-filter: blur(4px);
+            -webkit-backdrop-filter: blur(4px);
             z-index: 2000;
             display: none;
+            cursor: pointer;
         }
 
         .sidebar-overlay.active { display: block; }
@@ -595,6 +619,7 @@ if ($is_logged_in) {
             width: 290px;
             max-width: 85vw;
             height: 100vh;
+            height: 100dvh;
             background: rgba(255, 255, 255, 0.98);
             backdrop-filter: blur(16px);
             box-shadow: -6px 0 25px rgba(0, 0, 0, 0.15);
@@ -602,7 +627,7 @@ if ($is_logged_in) {
             display: flex;
             flex-direction: column;
             transition: right 0.35s ease;
-            padding: 1.5rem 1.25rem;
+            padding: calc(1.35rem + env(safe-area-inset-top)) 1.25rem calc(1.35rem + env(safe-area-inset-bottom));
         }
 
         .sidebar-drawer.active { right: 0; }
@@ -627,6 +652,7 @@ if ($is_logged_in) {
             cursor: pointer;
             color: var(--text-secondary);
             line-height: 1;
+            padding: 2px 6px;
         }
 
         .sidebar-section-title {
@@ -650,11 +676,11 @@ if ($is_logged_in) {
             display: flex;
             align-items: center;
             gap: 12px;
-            padding: 0.75rem 0.95rem;
+            padding: 0.8rem 0.95rem;
             text-decoration: none;
             color: var(--text-primary);
             font-weight: 600;
-            font-size: 0.9rem;
+            font-size: 0.92rem;
             border-radius: 8px;
             transition: all 0.2s ease;
         }
@@ -680,11 +706,12 @@ if ($is_logged_in) {
             box-shadow: 0 4px 12px rgba(0, 90, 54, 0.18) !important;
         }
 
+        /* Hero banner and floating plus button */
         .hero-section {
-            background: linear-gradient(135deg, rgba(1, 78, 24, 0.86) 0%, rgba(0, 90, 54, 0.88) 100%),
+            background: linear-gradient(135deg, rgba(1, 78, 24, 0.88) 0%, rgba(0, 90, 54, 0.9) 100%),
                         url('frontend/assets/images/OLFU Front.png') center / cover no-repeat;
             color: #ffffff;
-            padding: 9rem 1rem 5.2rem;
+            padding: 8.6rem 1rem 4.8rem;
             text-align: center;
             border-bottom: 3px solid var(--olfu-gold);
             width: 100%;
@@ -701,10 +728,10 @@ if ($is_logged_in) {
             display: inline-block;
             padding: 4px 12px;
             border-radius: 20px;
-            font-size: 0.72rem;
+            font-size: 0.7rem;
             font-weight: 800;
             letter-spacing: 0.8px;
-            margin-bottom: 0.8rem;
+            margin-bottom: 0.75rem;
         }
 
         .hero-title {
@@ -720,12 +747,12 @@ if ($is_logged_in) {
         .hero-subtitle {
             font-size: 0.92rem;
             opacity: 0.96;
-            margin-bottom: 1.5rem;
+            margin-bottom: 1.4rem;
             line-height: 1.5;
             max-width: 580px;
             margin-left: auto;
             margin-right: auto;
-            padding: 0 0.5rem;
+            padding: 0 0.25rem;
             text-shadow: 0 1px 4px rgba(0,0,0,0.32);
         }
 
@@ -737,11 +764,11 @@ if ($is_logged_in) {
         }
 
         .btn-hero-secondary {
-            background: rgba(255, 255, 255, 0.14);
+            background: rgba(255, 255, 255, 0.16);
             color: #ffffff;
-            border: 1.5px solid rgba(255, 255, 255, 0.42);
+            border: 1.5px solid rgba(255, 255, 255, 0.45);
             padding: 0.72rem 1.45rem;
-            border-radius: 8px;
+            border-radius: 10px;
             text-decoration: none;
             font-weight: 700;
             font-size: 0.88rem;
@@ -751,7 +778,7 @@ if ($is_logged_in) {
         }
 
         .btn-hero-secondary:hover {
-            background: rgba(255, 255, 255, 0.22);
+            background: rgba(255, 255, 255, 0.24);
             transform: translateY(-1.5px);
         }
 
@@ -761,20 +788,20 @@ if ($is_logged_in) {
 
         .floating-report-btn {
             position: fixed;
-            right: 24px;
-            bottom: 24px;
-            width: 58px;
-            height: 58px;
+            right: 22px;
+            bottom: calc(24px + env(safe-area-inset-bottom));
+            width: 56px;
+            height: 56px;
             border-radius: 50%;
             background: var(--olfu-green);
             color: #ffffff;
-            border: 2px solid var(--olfu-gold);
-            box-shadow: 0 10px 24px rgba(0, 90, 54, 0.28);
+            border: 2.5px solid var(--olfu-gold);
+            box-shadow: 0 10px 24px rgba(0, 90, 54, 0.32);
             display: inline-flex;
             align-items: center;
             justify-content: center;
             text-decoration: none;
-            font-size: 1.45rem;
+            font-size: 1.5rem;
             font-weight: 800;
             line-height: 1;
             z-index: 1200;
@@ -784,16 +811,17 @@ if ($is_logged_in) {
         .floating-report-btn:hover {
             background: var(--olfu-hover);
             transform: translateY(-3px) scale(1.04);
-            box-shadow: 0 14px 28px rgba(0, 90, 54, 0.36);
+            box-shadow: 0 14px 28px rgba(0, 90, 54, 0.38);
         }
 
         .floating-report-btn:active {
-            transform: scale(0.96);
+            transform: scale(0.95);
         }
 
+        /* Step cards, search/filter bar, and item feed grid */
         .process-cards-section {
             max-width: 1140px;
-            margin: -1.6rem auto 2rem;
+            margin: -1.6rem auto 1.75rem;
             padding: 0 1rem;
             position: relative;
             z-index: 10;
@@ -802,32 +830,59 @@ if ($is_logged_in) {
         .process-cards-wrapper {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
-            gap: 1rem;
+            gap: 0.9rem;
             width: 100%;
+        }
+
+        .step-card {
+            padding: 1.15rem 1.2rem;
+            border-radius: 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+        }
+
+        .step-card-icon {
+            font-size: 1.4rem;
+            line-height: 1;
+            flex-shrink: 0;
+        }
+
+        .step-card-body h3 {
+            font-size: 0.94rem;
+            color: var(--text-primary);
+            margin-bottom: 0.22rem;
+            font-weight: 700;
+        }
+
+        .step-card-body p {
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+            line-height: 1.42;
         }
 
         .container {
             max-width: 1140px;
-            margin: 1.25rem auto 1.5rem;
+            margin: 1rem auto 1.5rem;
             padding: 0 1rem;
         }
 
         .filter-card {
-            padding: 1.35rem 1.5rem;
+            padding: 1.25rem 1.35rem;
             border-radius: 14px;
             border-left: 4px solid var(--olfu-green) !important;
-            margin-bottom: 1.5rem;
+            margin-bottom: 1.25rem;
         }
 
         .filter-card h2 {
             color: var(--olfu-green);
-            font-size: 1.32rem;
+            font-size: 1.25rem;
             font-weight: 800;
         }
 
         .filter-card p {
             color: var(--text-secondary);
-            font-size: 0.88rem;
+            font-size: 0.86rem;
             margin-top: 4px;
         }
 
@@ -836,16 +891,17 @@ if ($is_logged_in) {
             flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
-            gap: 0.85rem;
-            margin-top: 1rem;
-            padding-top: 1rem;
+            gap: 0.8rem;
+            margin-top: 0.95rem;
+            padding-top: 0.95rem;
             border-top: 1px solid #e2e8f0;
         }
 
         .search-input-wrap {
             position: relative;
-            flex: 1 1 280px;
+            flex: 1 1 260px;
             max-width: 440px;
+            width: 100%;
         }
 
         .search-icon {
@@ -859,14 +915,19 @@ if ($is_logged_in) {
 
         .search-input {
             width: 100%;
-            padding: 0.62rem 2.2rem 0.62rem 2.35rem;
+            padding: 0.65rem 2.2rem 0.65rem 2.35rem;
             border: 1.5px solid #cbd5e1;
-            border-radius: 9px;
-            font-size: 0.88rem;
+            border-radius: 10px;
+            font-size: 16px; /* Prevents iOS Safari auto-zoom on focus */
             color: var(--text-primary);
             background: #ffffff;
             outline: none;
             transition: border-color 0.2s, box-shadow 0.2s;
+        }
+
+        .search-input::-webkit-search-cancel-button {
+            -webkit-appearance: none;
+            appearance: none;
         }
 
         .search-input:focus {
@@ -882,11 +943,11 @@ if ($is_logged_in) {
             background: none;
             border: none;
             color: var(--text-secondary);
-            font-size: 1rem;
+            font-size: 1.1rem;
             cursor: pointer;
             display: none;
             line-height: 1;
-            padding: 2px 4px;
+            padding: 4px 6px;
         }
 
         .clear-search-btn.visible {
@@ -895,12 +956,20 @@ if ($is_logged_in) {
 
         .status-filter-group {
             display: flex;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
             gap: 0.45rem;
+            padding-bottom: 2px;
+            scrollbar-width: none;
+        }
+
+        .status-filter-group::-webkit-scrollbar {
+            display: none;
         }
 
         .filter-pill {
-            padding: 0.48rem 0.92rem;
+            padding: 0.5rem 0.95rem;
             border-radius: 20px;
             border: 1.5px solid #cbd5e1;
             background: #ffffff;
@@ -908,6 +977,8 @@ if ($is_logged_in) {
             font-size: 0.8rem;
             font-weight: 700;
             cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
             transition: all 0.2s ease;
         }
 
@@ -925,7 +996,7 @@ if ($is_logged_in) {
         .items-grid {
             display: grid !important;
             grid-template-columns: repeat(3, 1fr) !important;
-            gap: 1.25rem !important;
+            gap: 1.15rem !important;
         }
 
         .item-card {
@@ -1002,7 +1073,7 @@ if ($is_logged_in) {
         }
 
         .card-content {
-            padding: 1.15rem;
+            padding: 1.1rem;
             display: flex;
             flex-direction: column;
             gap: 0.45rem;
@@ -1010,7 +1081,7 @@ if ($is_logged_in) {
         }
 
         .card-content h3 {
-            font-size: 1.05rem;
+            font-size: 1.04rem;
             color: var(--text-primary);
             font-weight: 700;
             margin: 0;
@@ -1036,16 +1107,17 @@ if ($is_logged_in) {
             padding: 4px 10px;
             border-radius: 20px;
             width: fit-content;
+            max-width: 100%;
             margin: 2px 0 8px 0;
         }
 
         .btn-claim {
             margin-top: auto;
-            padding: 0.7rem;
+            padding: 0.75rem;
             background: var(--olfu-green);
             color: #ffffff;
             border: none;
-            border-radius: 8px;
+            border-radius: 9px;
             font-weight: 700;
             font-size: 0.88rem;
             cursor: pointer;
@@ -1086,33 +1158,34 @@ if ($is_logged_in) {
         .no-match-box {
             grid-column: 1 / -1;
             text-align: center;
-            padding: 3rem 1.5rem;
+            padding: 2.5rem 1.25rem;
             border-radius: 14px;
             border: 2px dashed #cbd5e1;
             display: none;
         }
 
+        /* Guest login gate styles */
         .auth-gate-box {
             text-align: center;
-            padding: 2.5rem 1.25rem;
+            padding: 2rem 1.15rem;
             border-radius: 16px;
             border: 2px dashed rgba(0, 90, 54, 0.35);
             max-width: 640px;
-            margin: 1.5rem auto;
+            margin: 1rem auto;
         }
 
         .auth-gate-title {
             color: var(--olfu-green);
-            font-size: 1.3rem;
+            font-size: 1.22rem;
             font-weight: 800;
-            margin-bottom: 0.5rem;
+            margin-bottom: 0.45rem;
         }
 
         .auth-gate-text {
             color: var(--text-secondary);
-            font-size: 0.88rem;
+            font-size: 0.86rem;
             line-height: 1.5;
-            margin-bottom: 1.5rem;
+            margin-bottom: 1.35rem;
         }
 
         .auth-gate-actions {
@@ -1125,8 +1198,8 @@ if ($is_logged_in) {
         .btn-auth-login {
             background: var(--olfu-green);
             color: white;
-            padding: 0.75rem 1.5rem;
-            border-radius: 8px;
+            padding: 0.78rem 1.45rem;
+            border-radius: 10px;
             font-weight: 700;
             text-decoration: none;
             font-size: 0.88rem;
@@ -1149,8 +1222,8 @@ if ($is_logged_in) {
             background: #ffffff;
             color: var(--olfu-green);
             border: 2px solid var(--olfu-green);
-            padding: 0.75rem 1.5rem;
-            border-radius: 8px;
+            padding: 0.78rem 1.45rem;
+            border-radius: 10px;
             font-weight: 700;
             text-decoration: none;
             font-size: 0.88rem;
@@ -1168,11 +1241,12 @@ if ($is_logged_in) {
             transform: scale(0.97);
         }
 
+        /* Footer styles */
         .footer {
             background: #003906;
             color: #cbd5e1;
-            padding: 3rem 1rem 1.5rem;
-            margin-top: 4rem;
+            padding: 2.5rem 1rem calc(1.5rem + env(safe-area-inset-bottom));
+            margin-top: 3rem;
             border-top: 4px solid var(--olfu-gold);
             width: 100%;
         }
@@ -1182,7 +1256,7 @@ if ($is_logged_in) {
             margin: auto;
             display: grid;
             grid-template-columns: 1.5fr 1fr 1.2fr;
-            gap: 2.5rem;
+            gap: 2rem;
             text-align: left;
         }
 
@@ -1234,13 +1308,13 @@ if ($is_logged_in) {
             list-style: none;
             display: flex;
             flex-direction: column;
-            gap: 0.55rem;
+            gap: 0.65rem;
         }
 
         .footer-links a {
             color: #cbd5e1;
             text-decoration: none;
-            font-size: 0.85rem;
+            font-size: 0.86rem;
             font-weight: 500;
             transition: color 0.2s ease;
         }
@@ -1262,18 +1336,19 @@ if ($is_logged_in) {
 
         .footer-bottom {
             max-width: 1140px;
-            margin: 2rem auto 0;
-            padding-top: 1.2rem;
+            margin: 1.75rem auto 0;
+            padding-top: 1.1rem;
             border-top: 1px solid rgba(255, 255, 255, 0.1);
             display: flex;
             justify-content: space-between;
             align-items: center;
             flex-wrap: wrap;
-            gap: 0.8rem;
-            font-size: 0.78rem;
+            gap: 0.6rem;
+            font-size: 0.76rem;
             color: #64748b;
         }
 
+        /* Modals, activity tabs, cancel/remove buttons, lightbox, and campus map styles */
         .modal {
             display: none;
             position: fixed;
@@ -1285,18 +1360,20 @@ if ($is_logged_in) {
             justify-content: center;
             z-index: 3000;
             padding: 1rem;
+            cursor: pointer;
         }
 
         .modal-content {
-            padding: 1.8rem 1.4rem;
+            padding: 1.5rem 1.25rem;
             border-radius: 16px;
             width: 100%;
             max-width: 720px;
             position: relative;
             background: #ffffff;
             box-shadow: 0 20px 45px rgba(0, 0, 0, 0.25);
-            max-height: 90vh;
+            max-height: 88dvh;
             overflow-y: auto;
+            cursor: default;
         }
 
         .activity-tabs {
@@ -1308,12 +1385,13 @@ if ($is_logged_in) {
         }
 
         .activity-tab-btn {
-            padding: 0.48rem 0.95rem;
+            flex: 1;
+            padding: 0.52rem 0.75rem;
             border-radius: 8px;
             border: 1.5px solid #cbd5e1;
             background: #ffffff;
             color: var(--text-primary);
-            font-size: 0.83rem;
+            font-size: 0.82rem;
             font-weight: 700;
             cursor: pointer;
             transition: all 0.18s ease;
@@ -1364,6 +1442,27 @@ if ($is_logged_in) {
             margin-top: 2px;
         }
 
+        .btn-cancel-claim,
+        .btn-remove-report {
+            align-self: flex-start;
+            margin-top: 4px;
+            padding: 0.42rem 0.82rem;
+            border-radius: 7px;
+            border: 1px solid #fecaca;
+            background: #fef2f2;
+            color: #b91c1c;
+            font-size: 0.76rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: background-color 0.16s ease, color 0.16s ease;
+        }
+
+        .btn-cancel-claim:hover,
+        .btn-remove-report:hover {
+            background: #dc2626;
+            color: #ffffff;
+        }
+
         .activity-entry-top {
             display: flex;
             align-items: center;
@@ -1401,28 +1500,33 @@ if ($is_logged_in) {
             color: #b91c1c;
         }
 
+        .activity-pill.cancelled {
+            background: #f1f5f9;
+            color: #475569;
+        }
+
         .lightbox-card {
             max-width: 680px;
-            padding: 1.5rem;
+            padding: 1.35rem;
         }
 
         .lightbox-img-box {
             width: 100%;
-            max-height: 62vh;
+            max-height: 56vh;
             background: #f8fafc;
             border: 1px solid #e2e8f0;
             border-radius: 12px;
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 1rem;
+            padding: 0.85rem;
             overflow: hidden;
-            margin: 0.85rem 0 1rem;
+            margin: 0.8rem 0 0.95rem;
         }
 
         .lightbox-img-box img {
             max-width: 100%;
-            max-height: 58vh;
+            max-height: 52vh;
             width: auto;
             height: auto;
             object-fit: contain;
@@ -1434,23 +1538,13 @@ if ($is_logged_in) {
             flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
-            gap: 0.75rem;
-            margin-bottom: 1rem;
+            gap: 0.65rem;
+            margin-bottom: 0.95rem;
         }
 
         .close-btn {
-            position: absolute;
-            top: 14px;
-            right: 18px;
-            font-size: 1.5rem;
-            cursor: pointer;
-            color: var(--text-secondary);
-            transition: color 0.2s;
-            background: none;
-            border: none;
+            display: none !important;
         }
-
-        .close-btn:hover { color: var(--text-primary); }
 
         .campus-map-wrapper {
             width: 100%;
@@ -1462,7 +1556,7 @@ if ($is_logged_in) {
             box-shadow: 0 4px 12px rgba(0,0,0,0.05);
             position: relative;
             cursor: zoom-in;
-            height: 360px;
+            height: 340px;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -1490,38 +1584,182 @@ if ($is_logged_in) {
             font-weight: 600;
         }
 
+        /* Responsive breakpoints (Tablet & iPhone / Mobile) */
         @media screen and (max-width: 850px) {
             .items-grid { grid-template-columns: repeat(2, 1fr) !important; }
         }
 
         @media screen and (max-width: 768px) {
-            .footer-container { grid-template-columns: 1fr; gap: 1.8rem; }
+            .footer-container { grid-template-columns: 1fr; gap: 1.65rem; }
             .footer-bottom { flex-direction: column; text-align: center; }
         }
 
         @media screen and (max-width: 650px) {
-            .hero-section { padding-top: 5.5rem; }
-            .brand-campus, .brand-portal { display: none; }
-            .brand-title { font-size: 1.35rem; }
-            .logo-circle { width: 42px; height: 42px; }
-            .brand-logo { width: 34px; height: 34px; }
-            .user-greeting-chip { padding: 4px 10px 4px 5px; }
-            .user-avatar-circle { width: 24px; height: 24px; font-size: 0.68rem; }
-            .user-name-title { font-size: 0.8rem; }
-            .hero-title { font-size: 1.45rem; }
-            .hero-subtitle { font-size: 0.85rem; }
-            .hero-actions { flex-direction: column; width: 100%; }
-            .btn-hero-secondary { width: 100%; text-align: center; }
+            .navbar {
+                padding: calc(0.62rem + env(safe-area-inset-top)) 0 0.62rem;
+            }
+            .nav-container {
+                padding: 0 0.85rem;
+                gap: 0.45rem;
+            }
+            .brand-link {
+                gap: 8px;
+            }
+            .brand-campus,
+            .brand-divider {
+                display: none;
+            }
+            .logo-circle {
+                width: 38px;
+                height: 38px;
+                border-width: 1.5px;
+            }
+            .brand-logo {
+                width: 30px;
+                height: 30px;
+            }
+            .brand-stacked {
+                gap: 2px;
+            }
+            .brand-line-top {
+                font-size: 0.74rem;
+                letter-spacing: 0.5px;
+            }
+            .brand-line-bottom {
+                font-size: 0.78rem;
+                letter-spacing: 1.5px;
+            }
+            .nav-link-login {
+                font-size: 0.78rem;
+                padding: 0.36rem 0.68rem;
+                border-radius: 7px;
+            }
+            .user-greeting-chip {
+                padding: 3px 9px 3px 4px;
+                gap: 5px;
+            }
+            .user-avatar-circle {
+                width: 22px;
+                height: 22px;
+                font-size: 0.65rem;
+            }
+            .user-name-title {
+                font-size: 0.76rem;
+                max-width: 82px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .burger-btn {
+                padding: 6px 8px;
+                gap: 3.5px;
+            }
+            .burger-bar {
+                width: 17px;
+            }
+
+            /* Hero & floating action button on iPhone 16 */
+            .hero-section {
+                padding: calc(5.2rem + env(safe-area-inset-top)) 1rem 2.8rem;
+            }
+            .hero-badge {
+                font-size: 0.65rem;
+                padding: 4px 10px;
+                margin-bottom: 0.6rem;
+            }
+            .hero-title {
+                font-size: 1.38rem;
+                line-height: 1.25;
+                margin-bottom: 0.5rem;
+            }
+            .hero-subtitle {
+                font-size: 0.83rem;
+                line-height: 1.45;
+                margin-bottom: 1.15rem;
+            }
+            .hero-actions {
+                flex-direction: column;
+                width: 100%;
+            }
+            .btn-hero-secondary {
+                width: 100%;
+                text-align: center;
+                padding: 0.72rem 1rem;
+                font-size: 0.85rem;
+            }
+
+            /* Compact horizontal step cards on mobile */
+            .process-cards-section {
+                margin: -1.15rem auto 1.25rem;
+                padding: 0 0.85rem;
+            }
+            .process-cards-wrapper {
+                grid-template-columns: 1fr;
+                gap: 0.65rem;
+            }
+            .step-card {
+                flex-direction: row;
+                align-items: flex-start;
+                gap: 0.75rem;
+                padding: 0.88rem 0.95rem;
+                border-radius: 12px;
+            }
+            .step-card-icon {
+                font-size: 1.3rem;
+                margin-top: 1px;
+            }
+            .step-card-body h3 {
+                font-size: 0.88rem;
+                margin-bottom: 0.15rem;
+            }
+            .step-card-body p {
+                font-size: 0.77rem;
+                line-height: 1.38;
+            }
+
+            /* Container, filter card & single-column feed cards */
+            .container {
+                padding: 0 0.85rem;
+                margin: 0.75rem auto 1.25rem;
+            }
+            .filter-card {
+                padding: 1rem;
+                border-radius: 12px;
+                margin-bottom: 1rem;
+            }
+            .filter-card h2 {
+                font-size: 1.1rem;
+            }
+            .filter-card p {
+                font-size: 0.8rem;
+            }
+            .items-grid {
+                grid-template-columns: 1fr !important;
+                gap: 0.95rem !important;
+            }
+            .card-img-wrapper {
+                height: 185px;
+            }
+            .auth-gate-box {
+                padding: 1.65rem 1rem;
+            }
+            .auth-gate-actions {
+                flex-direction: column;
+            }
+            .btn-auth-login,
+            .btn-auth-register {
+                width: 100%;
+                text-align: center;
+            }
             .floating-report-btn {
                 width: 52px;
                 height: 52px;
                 right: 16px;
-                bottom: 16px;
-                font-size: 1.3rem;
+                bottom: calc(18px + env(safe-area-inset-bottom));
+                font-size: 1.35rem;
             }
-            .process-cards-wrapper { grid-template-columns: 1fr; }
-            .process-cards-section { margin-top: -1rem; }
-            .items-grid { grid-template-columns: 1fr !important; }
+            .campus-map-wrapper {
+                height: 250px;
+            }
         }
 
         @media (prefers-reduced-motion: reduce) {
@@ -1534,9 +1772,10 @@ if ($is_logged_in) {
 </head>
 <body>
 
+    <!-- Navbar with OLFU website link and account controls -->
     <header class="navbar">
         <div class="nav-container">
-            <a href="index.php" class="brand-link">
+            <a href="https://fatima.edu.ph/" target="_blank" rel="noopener noreferrer" class="brand-link" title="Visit Official OLFU Website">
                 <div class="logo-circle">
                     <img src="frontend/assets/images/OLFU LOGO.png" alt="OLFU Seal" class="brand-logo">
                 </div>
@@ -1595,6 +1834,7 @@ if ($is_logged_in) {
         </div>
     </header>
 
+    <!-- Slide-out navigation drawer -->
     <div id="sidebarOverlay" class="sidebar-overlay" onclick="closeSidebar()"></div>
     <aside id="sidebarDrawer" class="sidebar-drawer">
         <div class="sidebar-header">
@@ -1618,6 +1858,7 @@ if ($is_logged_in) {
         </div>
     </aside>
 
+    <!-- Hero section -->
     <section class="hero-section">
         <div class="hero-content">
             <span class="hero-badge glass-badge">OFFICIAL CAMPUS RECOVERY DESK</span>
@@ -1629,26 +1870,34 @@ if ($is_logged_in) {
         </div>
     </section>
 
+    <!-- Three-step claiming guide cards -->
     <section class="process-cards-section">
         <div class="process-cards-wrapper">
-            <div class="glass-panel" style="padding: 1.15rem 1.25rem; border-radius: 14px;">
-                <div style="font-size: 1.45rem; margin-bottom: 0.35rem;">🔎</div>
-                <h3 style="font-size: 0.95rem; color: var(--text-primary); margin-bottom: 0.25rem; font-weight: 700;">1. Search the Feed</h3>
-                <p style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45;">Check updates with facility location tags across campus grounds.</p>
+            <div class="glass-panel step-card">
+                <div class="step-card-icon">🔎</div>
+                <div class="step-card-body">
+                    <h3>1. Search the Feed</h3>
+                    <p>Check updates with facility location tags across campus grounds.</p>
+                </div>
             </div>
-            <div class="glass-panel" style="padding: 1.15rem 1.25rem; border-radius: 14px;">
-                <div style="font-size: 1.45rem; margin-bottom: 0.35rem;">📝</div>
-                <h3 style="font-size: 0.95rem; color: var(--text-primary); margin-bottom: 0.25rem; font-weight: 700;">2. Submit Claim Proof</h3>
-                <p style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45;">Use the Claim button to submit identifying proof using your OLFU email.</p>
+            <div class="glass-panel step-card">
+                <div class="step-card-icon">📝</div>
+                <div class="step-card-body">
+                    <h3>2. Submit Claim Proof</h3>
+                    <p>Use the Claim button to submit identifying proof using your OLFU email.</p>
+                </div>
             </div>
-            <div class="glass-panel" style="padding: 1.15rem 1.25rem; border-radius: 14px;">
-                <div style="font-size: 1.45rem; margin-bottom: 0.35rem;">🏛️</div>
-                <h3 style="font-size: 0.95rem; color: var(--text-primary); margin-bottom: 0.25rem; font-weight: 700;">3. Claim at Guard House</h3>
-                <p style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45;">Present your valid OLFU Student ID at the Campus Security Desk for handover.</p>
+            <div class="glass-panel step-card">
+                <div class="step-card-icon">🏛️</div>
+                <div class="step-card-body">
+                    <h3>3. Claim at Guard House</h3>
+                    <p>Present your valid OLFU Student ID at the Campus Security Desk for handover.</p>
+                </div>
             </div>
         </div>
     </section>
 
+    <!-- Main belongings feed and search/filter controls -->
     <main class="container" id="itemsContainer">
         <section class="glass-panel filter-card">
             <h2>Campus Belongings Feed</h2>
@@ -1685,6 +1934,7 @@ if ($is_logged_in) {
         <?php if ($is_logged_in): ?>
             <section class="items-grid" id="itemsGrid">
                 <?php
+                // Approved items feed rendering
                 $upload_dir = 'uploads/';
                 $images = glob($upload_dir . '*.{jpg,jpeg,png,webp}', GLOB_BRACE);
                 $approved_images = [];
@@ -1695,7 +1945,8 @@ if ($is_logged_in) {
                         $fn = basename($img_path);
                         $meta = is_array($items_data[$fn] ?? null) ? $items_data[$fn] : [];
                         $approval_state = strtolower((string) ($meta['approval_status'] ?? 'approved'));
-                        if ($approval_state === 'approved') {
+                        $is_archived = ($approval_state === 'archived') || !empty($meta['is_archived']);
+                        if ($approval_state === 'approved' && !$is_archived) {
                             $approved_images[] = $img_path;
                         }
                     }
@@ -1720,11 +1971,14 @@ if ($is_logged_in) {
                         $custody_status    = $status_data[$filename] ?? ($items_data[$filename]['status'] ?? 'IN CUSTODY');
                         $report_type       = strtoupper((string) ($items_data[$filename]['report_type'] ?? 'LOST'));
                         $is_claimed        = ($custody_status === 'CLAIMED');
-                        $is_own_post       = in_array($filename, $owned_filenames, true) && !$is_claimed;
+                        $is_own_report     = in_array($filename, $owned_filenames, true);
+                        $is_own_post       = $is_own_report && !$is_claimed;
                         $own_post_label    = ($report_type === 'FOUND') ? 'Reported by You (Found)' : 'Reported by You (Lost)';
+                        $owned_report_filename = $is_own_report ? $filename : '';
 
                         $norm_name = strtolower(trim($display_name));
                         $has_user_claimed = isset($user_claimed_items[$norm_name]);
+                        $pending_claim_id = $pending_claim_ids[$norm_name] ?? 0;
 
                         $raw_submitted = $items_data[$filename]['submitted_at']
                             ?? $items_data[$filename]['date_submitted']
@@ -1756,14 +2010,16 @@ if ($is_logged_in) {
                         class="glass-panel item-card"
                         data-title="<?php echo htmlspecialchars(strtolower($display_name), ENT_QUOTES, 'UTF-8'); ?>"
                         data-location="<?php echo htmlspecialchars(strtolower($assigned_location), ENT_QUOTES, 'UTF-8'); ?>"
-                        data-status="<?php echo htmlspecialchars($badge_text, ENT_QUOTES, 'UTF-8'); ?>">
+                        data-status="<?php echo htmlspecialchars($badge_text, ENT_QUOTES, 'UTF-8'); ?>"
+                        data-pending-claim-id="<?php echo (int) $pending_claim_id; ?>"
+                        data-report-filename="<?php echo htmlspecialchars($owned_report_filename, ENT_QUOTES, 'UTF-8'); ?>">
                         <span class="badge <?php echo $badge_class; ?>">
                             <?php echo $badge_text; ?>
                         </span>
                         <div
                             class="card-img-wrapper"
                             title="Click to view larger image"
-                            onclick="openImageLightbox(<?php echo htmlspecialchars(json_encode($img_path), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($display_name), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($badge_text), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($assigned_location), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($submitted_label), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($claim_url), ENT_QUOTES, 'UTF-8'); ?>, <?php echo $is_claimed ? 'true' : 'false'; ?>, <?php echo $is_own_post ? 'true' : 'false'; ?>, <?php echo $has_user_claimed ? 'true' : 'false'; ?>, <?php echo htmlspecialchars(json_encode($own_post_label), ENT_QUOTES, 'UTF-8'); ?>, true)">
+                            onclick="openImageLightbox(<?php echo htmlspecialchars(json_encode($img_path), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($display_name), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($badge_text), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($assigned_location), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($submitted_label), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($claim_url), ENT_QUOTES, 'UTF-8'); ?>, <?php echo $is_claimed ? 'true' : 'false'; ?>, <?php echo $is_own_post ? 'true' : 'false'; ?>, <?php echo $has_user_claimed ? 'true' : 'false'; ?>, <?php echo htmlspecialchars(json_encode($own_post_label), ENT_QUOTES, 'UTF-8'); ?>, true, <?php echo (int) $pending_claim_id; ?>, <?php echo htmlspecialchars(json_encode($owned_report_filename), ENT_QUOTES, 'UTF-8'); ?>)">
                             <img src="<?php echo htmlspecialchars($img_path); ?>" alt="<?php echo htmlspecialchars($display_name); ?>">
                         </div>
                         <div class="card-content">
@@ -1790,21 +2046,22 @@ if ($is_logged_in) {
                     endforeach;
                 ?>
                     <div class="glass-panel no-match-box" id="noMatchBox">
-                        <p style="color: #64748b; font-size: 1rem; margin-bottom: 0.5rem;">No items match your current search or status filter.</p>
+                        <p style="color: #64748b; font-size: 0.95rem; margin-bottom: 0.5rem;">No items match your current search or status filter.</p>
                         <button type="button" id="resetFiltersBtn" style="background: none; border: none; color: var(--olfu-green); font-weight: 700; cursor: pointer; text-decoration: underline;">Reset search &amp; filters</button>
                     </div>
                 <?php
                 else: 
                 ?>
-                    <div class="glass-panel" style="grid-column: 1 / -1; text-align: center; padding: 4rem 1.5rem; border-radius: 14px; border: 2px dashed #cbd5e1;">
-                        <p style="color: #64748b; font-size: 1.1rem; margin-bottom: 0.5rem;">No approved lost or found items on the live feed right now.</p>
+                    <div class="glass-panel" style="grid-column: 1 / -1; text-align: center; padding: 3.25rem 1.25rem; border-radius: 14px; border: 2px dashed #cbd5e1;">
+                        <p style="color: #64748b; font-size: 1rem; margin-bottom: 0.5rem;">No approved lost or found items on the live feed right now.</p>
                         <a href="report.php" style="color: var(--olfu-green); font-weight: 700; text-decoration: none;">Report an item now &rarr;</a>
                     </div>
                 <?php endif; ?>
             </section>
         <?php else: ?>
+            <!-- Login prompt when signed out -->
             <section class="glass-panel auth-gate-box">
-                <div style="font-size: 2.5rem; margin-bottom: 0.6rem;">🔒</div>
+                <div style="font-size: 2.35rem; margin-bottom: 0.55rem;">🔒</div>
                 <h3 class="auth-gate-title">OLFU Account Required</h3>
                 <p class="auth-gate-text">To view detailed photos of lost items, inspect campus locations, and file recovery claims, please sign in using your official Our Lady of Fatima University account.</p>
                 <div class="auth-gate-actions">
@@ -1815,12 +2072,16 @@ if ($is_logged_in) {
         <?php endif; ?>
     </main>
 
-    <a
-        href="<?php echo $is_logged_in ? 'report.php' : 'backend/login/login.php'; ?>"
-        class="floating-report-btn"
-        title="Report Item"
-        aria-label="Report Item">+</a>
+    <!-- Floating plus button to report an item -->
+    <?php if ($is_logged_in): ?>
+        <a
+            href="report.php"
+            class="floating-report-btn"
+            title="Report Item"
+            aria-label="Report Item">+</a>
+    <?php endif; ?>
 
+    <!-- Footer with navigation and campus desk hours -->
     <footer class="footer">
         <div class="footer-container">
             <div class="footer-brand">
@@ -1861,11 +2122,26 @@ if ($is_logged_in) {
         </div>
     </footer>
 
+    <!-- User reports and claims modal -->
     <div id="myActivityModal" class="modal" onclick="if(event.target === this) closeMyActivityModal();">
         <div class="glass-panel modal-content">
             <button type="button" class="close-btn" onclick="closeMyActivityModal()" aria-label="Close my activity">&times;</button>
-            <h3 style="color: var(--olfu-green); font-size: 1.2rem; font-weight: 800; margin-bottom: 0.25rem;">📋 My Reports &amp; Claims</h3>
-            <p style="font-size: 0.84rem; color: var(--text-secondary);">View the status of items you reported (including items waiting for approval) and recovery claims you submitted.</p>
+            <h3 style="color: var(--olfu-green); font-size: 1.15rem; font-weight: 800; margin-bottom: 0.25rem;">📋 My Reports &amp; Claims</h3>
+            <p style="font-size: 0.82rem; color: var(--text-secondary);">View the status of items you reported (including items waiting for approval) and recovery claims you submitted.</p>
+
+            <?php if (isset($_GET['claim_cancel'])): ?>
+                <?php $cancel_state = $_GET['claim_cancel']; ?>
+                <div style="margin-top: 0.75rem; padding: 0.65rem 0.85rem; border-radius: 8px; font-size: 0.82rem; font-weight: 700; <?php echo $cancel_state === 'success' ? 'background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0;' : 'background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca;'; ?>">
+                    <?php echo $cancel_state === 'success' ? 'Claim cancelled successfully.' : 'Unable to cancel claim (' . htmlspecialchars((string) $cancel_state) . ').'; ?>
+                </div>
+            <?php endif; ?>
+
+            <?php if (isset($_GET['report_remove'])): ?>
+                <?php $remove_state = $_GET['report_remove']; ?>
+                <div style="margin-top: 0.75rem; padding: 0.65rem 0.85rem; border-radius: 8px; font-size: 0.82rem; font-weight: 700; <?php echo $remove_state === 'success' ? 'background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0;' : 'background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca;'; ?>">
+                    <?php echo $remove_state === 'success' ? 'Report removed successfully.' : 'Unable to remove report (' . htmlspecialchars((string) $remove_state) . ').'; ?>
+                </div>
+            <?php endif; ?>
 
             <div class="activity-tabs" role="tablist">
                 <button type="button" class="activity-tab-btn active" id="tabReportsBtn" onclick="switchActivityTab('reports')">
@@ -1884,7 +2160,7 @@ if ($is_logged_in) {
                             class="activity-entry clickable"
                             role="button"
                             tabindex="0"
-                            onclick="openActivityItemPreview(<?php echo htmlspecialchars(json_encode($rep['item_name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['claim_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['location'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['date_label'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['img_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo !empty($rep['is_approved']) ? 'true' : 'false'; ?>)"
+                            onclick="openActivityItemPreview(<?php echo htmlspecialchars(json_encode($rep['item_name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['claim_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['location'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['date_label'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($rep['img_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo !empty($rep['is_approved']) ? 'true' : 'false'; ?>, 0, <?php echo htmlspecialchars(json_encode($rep['filename'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>)"
                             onkeydown="if(event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">
                             <div class="activity-entry-top">
                                 <strong style="font-size: 0.95rem; color: var(--text-primary);"><?php echo htmlspecialchars($rep['item_name']); ?></strong>
@@ -1898,6 +2174,14 @@ if ($is_logged_in) {
                             <?php if (!empty($rep['notes'])): ?>
                                 <p style="font-size: 0.8rem; color: #475569; margin-top: 2px;"><?php echo htmlspecialchars($rep['notes']); ?></p>
                             <?php endif; ?>
+
+                            <?php if (!empty($rep['filename'])): ?>
+                                <form method="POST" action="backend/remove_report.php" onclick="event.stopPropagation();" onsubmit="return confirm('Remove this report?');">
+                                    <input type="hidden" name="filename" value="<?php echo htmlspecialchars($rep['filename'], ENT_QUOTES, 'UTF-8'); ?>">
+                                    <button type="submit" class="btn-remove-report">Remove Report</button>
+                                </form>
+                            <?php endif; ?>
+
                             <div class="activity-entry-action">
                                 <?php echo !empty($rep['is_approved']) ? 'Open item details →' : 'For checking & waiting for approval (Click to preview) →'; ?>
                             </div>
@@ -1918,7 +2202,7 @@ if ($is_logged_in) {
                             class="activity-entry clickable"
                             role="button"
                             tabindex="0"
-                            onclick="openActivityItemPreview(<?php echo htmlspecialchars(json_encode($clm['item_name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['claim_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['location'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['date_label'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, '', true)"
+                            onclick="openActivityItemPreview(<?php echo htmlspecialchars(json_encode($clm['item_name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['claim_url'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['location'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['date_label'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($clm['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>, '', true, <?php echo (int) ($clm['id'] ?? 0); ?>)"
                             onkeydown="if(event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">
                             <div class="activity-entry-top">
                                 <strong style="font-size: 0.95rem; color: var(--text-primary);"><?php echo htmlspecialchars($clm['item_name']); ?></strong>
@@ -1932,7 +2216,15 @@ if ($is_logged_in) {
                             <?php if (!empty($clm['notes'])): ?>
                                 <p style="font-size: 0.8rem; color: #475569; margin-top: 2px;"><?php echo htmlspecialchars($clm['notes']); ?></p>
                             <?php endif; ?>
-                            <div class="activity-entry-action">Open item details &rarr;</div>
+
+                            <?php if (strtoupper(trim($clm['status'])) === 'PENDING' && !empty($clm['id'])): ?>
+                                <form method="POST" action="backend/cancel_claim.php" onclick="event.stopPropagation();" onsubmit="return confirm('Cancel this pending claim?');">
+                                    <input type="hidden" name="claim_id" value="<?php echo (int) $clm['id']; ?>">
+                                    <button type="submit" class="btn-cancel-claim">Cancel Claim</button>
+                                </form>
+                            <?php endif; ?>
+
+                            <div class="activity-entry-action">Open item details →</div>
                         </div>
                     <?php endforeach; ?>
                 <?php else: ?>
@@ -1944,12 +2236,13 @@ if ($is_logged_in) {
         </div>
     </div>
 
+    <!-- Image lightbox modal -->
     <div id="imageLightboxModal" class="modal" onclick="handleLightboxBackdropClick(event)">
         <div class="glass-panel modal-content lightbox-card">
             <button type="button" class="close-btn" onclick="closeImageLightbox()" aria-label="Close image preview">&times;</button>
             <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
                 <span id="lightboxBadge" class="badge badge-lost" style="position: static;">LOST</span>
-                <h3 id="lightboxTitle" style="color: var(--text-primary); font-size: 1.2rem; font-weight: 800; text-transform: capitalize;">Item Preview</h3>
+                <h3 id="lightboxTitle" style="color: var(--text-primary); font-size: 1.15rem; font-weight: 800; text-transform: capitalize;">Item Preview</h3>
             </div>
 
             <div class="lightbox-img-box" id="lightboxImgBox">
@@ -1970,15 +2263,30 @@ if ($is_logged_in) {
             <div id="lightboxOwnerTag" class="owner-post-tag" style="display: none;">
                 Reported by You
             </div>
+
+            <form id="lightboxRemoveReportForm" method="POST" action="backend/remove_report.php" style="display: none; margin-top: 0.45rem;" onsubmit="return confirm('Remove this report?');">
+                <input type="hidden" name="filename" id="lightboxRemoveReportFilenameInput" value="">
+                <button type="submit" class="btn-remove-report" style="width: 100%; text-align: center; padding: 0.68rem;">
+                    Remove Report
+                </button>
+            </form>
+
+            <form id="lightboxCancelClaimForm" method="POST" action="backend/cancel_claim.php" style="display: none;" onsubmit="return confirm('Cancel this pending claim?');">
+                <input type="hidden" name="claim_id" id="lightboxClaimIdInput" value="">
+                <button type="submit" class="btn-cancel-claim" style="width: 100%; text-align: center; padding: 0.68rem;">
+                    Cancel Claim
+                </button>
+            </form>
         </div>
     </div>
 
-    <div id="contactModal" class="modal">
+    <!-- Help desk contact modal -->
+    <div id="contactModal" class="modal" onclick="if(event.target === this) closeContactModal();">
         <div class="glass-panel modal-content">
             <button type="button" class="close-btn" onclick="closeContactModal()">&times;</button>
-            <h3 style="color: var(--olfu-green); font-size: 1.2rem; margin-bottom: 0.6rem;">📞 Campus Help Desk</h3>
-            <p style="font-size: 0.85rem; color: #64748b; line-height: 1.5; margin-bottom: 1rem;">For immediate concerns regarding lost valuables (wallets, laptops, phones), reach out directly to campus units:</p>
-            <div style="display: flex; flex-direction: column; gap: 0.75rem; font-size: 0.85rem;">
+            <h3 style="color: var(--olfu-green); font-size: 1.15rem; margin-bottom: 0.6rem;">📞 Campus Help Desk</h3>
+            <p style="font-size: 0.84rem; color: #64748b; line-height: 1.5; margin-bottom: 1rem;">For immediate concerns regarding lost valuables (wallets, laptops, phones), reach out directly to campus units:</p>
+            <div style="display: flex; flex-direction: column; gap: 0.75rem; font-size: 0.84rem;">
                 <div style="background: var(--olfu-light); padding: 0.75rem; border-radius: 8px;">
                     <strong>🛡️ Main Guard Desk (Sumulong Gate):</strong><br>
                     Mon - Sat: 7:00 AM – 7:00 PM<br>
@@ -1992,11 +2300,12 @@ if ($is_logged_in) {
         </div>
     </div>
 
-    <div id="guidelinesModal" class="modal">
+    <!-- Claiming guidelines modal -->
+    <div id="guidelinesModal" class="modal" onclick="if(event.target === this) closeGuidelinesModal();">
         <div class="glass-panel modal-content">
             <button type="button" class="close-btn" onclick="closeGuidelinesModal()">&times;</button>
-            <h3 style="color: var(--olfu-green); font-size: 1.2rem; margin-bottom: 0.6rem;">📋 Claiming Guidelines</h3>
-            <ul style="padding-left: 1.2rem; font-size: 0.85rem; color: #475569; display: flex; flex-direction: column; gap: 0.5rem; line-height: 1.45;">
+            <h3 style="color: var(--olfu-green); font-size: 1.15rem; margin-bottom: 0.6rem;">📋 Claiming Guidelines</h3>
+            <ul style="padding-left: 1.2rem; font-size: 0.84rem; color: #475569; display: flex; flex-direction: column; gap: 0.5rem; line-height: 1.45;">
                 <li><strong>Valid ID Required:</strong> Always present your official OLFU Student ID or Faculty RFID card.</li>
                 <li><strong>Proof of Ownership:</strong> Be ready to unlock electronic devices or identify unique marks (stickers, case scratches, inside items).</li>
                 <li><strong>Turnover Period:</strong> Unclaimed items are securely logged and stored at the Security Desk for 60 days before institutional review.</li>
@@ -2004,10 +2313,11 @@ if ($is_logged_in) {
         </div>
     </div>
 
-    <div id="buildingsModal" class="modal">
+    <!-- Zoomable and pannable campus map modal -->
+    <div id="buildingsModal" class="modal" onclick="if(event.target === this) closeBuildingsModal();">
         <div class="glass-panel modal-content">
             <button type="button" class="close-btn" onclick="closeBuildingsModal()">&times;</button>
-            <h3 style="color: var(--olfu-green); font-size: 1.2rem; margin-bottom: 0.4rem;">🗺️ Antipolo Campus Map &amp; Directory</h3>
+            <h3 style="color: var(--olfu-green); font-size: 1.15rem; margin-bottom: 0.4rem;">🗺️ Antipolo Campus Map &amp; Directory</h3>
             <p class="zoom-instruction">🔍 Click the map to zoom in, then click and drag to pan across different areas.</p>
             
             <div class="campus-map-wrapper" id="mapWrapper">
@@ -2021,6 +2331,7 @@ if ($is_logged_in) {
     </div>
 
     <script>
+        // Sidebar and modal toggle helpers
         function openSidebar() {
             document.getElementById('sidebarDrawer').classList.add('active');
             document.getElementById('sidebarOverlay').classList.add('active');
@@ -2057,6 +2368,29 @@ if ($is_logged_in) {
             resetMapTransform();
         }
 
+        const sidebarOverlayEl = document.getElementById('sidebarOverlay');
+        if (sidebarOverlayEl) {
+            sidebarOverlayEl.addEventListener('click', closeSidebar);
+        }
+
+        [
+            { id: 'contactModal', closeFn: closeContactModal },
+            { id: 'guidelinesModal', closeFn: closeGuidelinesModal },
+            { id: 'buildingsModal', closeFn: closeBuildingsModal },
+            { id: 'myActivityModal', closeFn: closeMyActivityModal },
+            { id: 'imageLightboxModal', closeFn: closeImageLightbox }
+        ].forEach(({ id, closeFn }) => {
+            const modalEl = document.getElementById(id);
+            if (modalEl) {
+                modalEl.addEventListener('click', function(event) {
+                    if (event.target === modalEl) {
+                        closeFn();
+                    }
+                });
+            }
+        });
+
+        // User profile dropdown toggle
         const userGreetingBtn = document.getElementById('userGreetingBtn');
         const userDropdownMenu = document.getElementById('userDropdownMenu');
 
@@ -2083,6 +2417,7 @@ if ($is_logged_in) {
             });
         }
 
+        // My Reports & Claims modal logic
         const myActivityModal = document.getElementById('myActivityModal');
         const tabReportsBtn = document.getElementById('tabReportsBtn');
         const tabClaimsBtn = document.getElementById('tabClaimsBtn');
@@ -2107,6 +2442,14 @@ if ($is_logged_in) {
             if (myActivityModal) myActivityModal.style.display = 'none';
         }
 
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.has('claim_cancel')) {
+            openMyActivityModal('claims');
+        } else if (urlParams.has('report_remove')) {
+            openMyActivityModal('reports');
+        }
+
+        // Lightbox preview and Escape key handler
         const imageLightboxModal = document.getElementById('imageLightboxModal');
         const lightboxImgBox = document.getElementById('lightboxImgBox');
         const lightboxImage = document.getElementById('lightboxImage');
@@ -2116,8 +2459,12 @@ if ($is_logged_in) {
         const lightboxTimestamp = document.getElementById('lightboxTimestamp');
         const lightboxClaimLink = document.getElementById('lightboxClaimLink');
         const lightboxOwnerTag = document.getElementById('lightboxOwnerTag');
+        const lightboxRemoveReportForm = document.getElementById('lightboxRemoveReportForm');
+        const lightboxRemoveReportFilenameInput = document.getElementById('lightboxRemoveReportFilenameInput');
+        const lightboxCancelClaimForm = document.getElementById('lightboxCancelClaimForm');
+        const lightboxClaimIdInput = document.getElementById('lightboxClaimIdInput');
 
-        function openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed, isOwnPost, hasUserClaimed = false, ownPostLabel = 'Reported by You', isApproved = true) {
+        function openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed, isOwnPost, hasUserClaimed = false, ownPostLabel = 'Reported by You', isApproved = true, pendingClaimId = 0, reportFilename = '') {
             if (imgSrc) {
                 lightboxImage.src = imgSrc;
                 lightboxImage.alt = title;
@@ -2139,18 +2486,45 @@ if ($is_logged_in) {
             );
             lightboxBadge.style.position = 'static';
 
+            if (lightboxRemoveReportForm) {
+                lightboxRemoveReportForm.style.display = 'none';
+            }
+            if (lightboxRemoveReportFilenameInput) {
+                lightboxRemoveReportFilenameInput.value = '';
+            }
+            if (lightboxCancelClaimForm) {
+                lightboxCancelClaimForm.style.display = 'none';
+            }
+            if (lightboxClaimIdInput) {
+                lightboxClaimIdInput.value = '';
+            }
+
             if (!isApproved) {
                 lightboxClaimLink.style.display = 'none';
                 lightboxOwnerTag.textContent = 'Pending Admin Approval — Not Yet on Live Feed';
                 lightboxOwnerTag.style.display = 'block';
-            } else if (isOwnPost) {
+                if (reportFilename && lightboxRemoveReportForm && lightboxRemoveReportFilenameInput) {
+                    lightboxRemoveReportFilenameInput.value = reportFilename;
+                    lightboxRemoveReportForm.style.display = 'block';
+                }
+            } else if (isOwnPost || reportFilename) {
                 lightboxClaimLink.style.display = 'none';
                 lightboxOwnerTag.textContent = ownPostLabel;
                 lightboxOwnerTag.style.display = 'block';
+                if (reportFilename && lightboxRemoveReportForm && lightboxRemoveReportFilenameInput) {
+                    lightboxRemoveReportFilenameInput.value = reportFilename;
+                    lightboxRemoveReportForm.style.display = 'block';
+                }
             } else if (hasUserClaimed && !isClaimed) {
                 lightboxClaimLink.style.display = 'none';
-                lightboxOwnerTag.textContent = 'Claim Requested (Pending)';
-                lightboxOwnerTag.style.display = 'block';
+                if (Number(pendingClaimId) > 0 && lightboxCancelClaimForm && lightboxClaimIdInput) {
+                    lightboxOwnerTag.style.display = 'none';
+                    lightboxClaimIdInput.value = String(pendingClaimId);
+                    lightboxCancelClaimForm.style.display = 'block';
+                } else {
+                    lightboxOwnerTag.textContent = 'Claim Requested (Pending)';
+                    lightboxOwnerTag.style.display = 'block';
+                }
             } else {
                 lightboxOwnerTag.style.display = 'none';
                 lightboxClaimLink.style.display = 'block';
@@ -2165,6 +2539,15 @@ if ($is_logged_in) {
         function closeImageLightbox() {
             imageLightboxModal.style.display = 'none';
             lightboxImage.src = '';
+            if (lightboxRemoveReportForm) {
+                lightboxRemoveReportForm.style.display = 'none';
+            }
+            if (lightboxRemoveReportFilenameInput) {
+                lightboxRemoveReportFilenameInput.value = '';
+            }
+            if (lightboxCancelClaimForm) {
+                lightboxCancelClaimForm.style.display = 'none';
+            }
         }
 
         function handleLightboxBackdropClick(event) {
@@ -2175,15 +2558,32 @@ if ($is_logged_in) {
 
         document.addEventListener('keydown', function(event) {
             if (event.key === 'Escape') {
+                const sidebarDrawer = document.getElementById('sidebarDrawer');
+                if (sidebarDrawer && sidebarDrawer.classList.contains('active')) {
+                    closeSidebar();
+                }
                 if (imageLightboxModal && imageLightboxModal.style.display === 'flex') {
                     closeImageLightbox();
                 }
                 if (myActivityModal && myActivityModal.style.display === 'flex') {
                     closeMyActivityModal();
                 }
+                const contactModal = document.getElementById('contactModal');
+                if (contactModal && contactModal.style.display === 'flex') {
+                    closeContactModal();
+                }
+                const guidelinesModal = document.getElementById('guidelinesModal');
+                if (guidelinesModal && guidelinesModal.style.display === 'flex') {
+                    closeGuidelinesModal();
+                }
+                const buildingsModal = document.getElementById('buildingsModal');
+                if (buildingsModal && buildingsModal.style.display === 'flex') {
+                    closeBuildingsModal();
+                }
             }
         });
 
+        // Feed search and status filtering
         const searchInput = document.getElementById('feedSearchInput');
         const clearSearchBtn = document.getElementById('clearSearchBtn');
         const filterPills = document.querySelectorAll('.filter-pill');
@@ -2234,7 +2634,7 @@ if ($is_logged_in) {
             return null;
         }
 
-        function openActivityItemPreview(itemName, fallbackUrl, fallbackLocation, fallbackDate, fallbackStatus, fallbackImg = '', isApproved = true) {
+        function openActivityItemPreview(itemName, fallbackUrl, fallbackLocation, fallbackDate, fallbackStatus, fallbackImg = '', isApproved = true, claimId = 0, reportFilename = '') {
             closeMyActivityModal();
 
             const matchedCard = isApproved ? findMatchingFeedCard(itemName) : null;
@@ -2256,8 +2656,14 @@ if ($is_logged_in) {
                 const isOwnPost = tagText.toLowerCase().includes('reported by you');
                 const hasUserClaimed = tagText.toLowerCase().includes('claim requested');
                 const ownPostLabel = isOwnPost ? tagText : 'Reported by You';
+                const cardPendingClaimId = Number(matchedCard.dataset.pendingClaimId || 0);
+                const normFallbackStatus = (fallbackStatus || '').toUpperCase();
+                const resolvedPendingClaimId = cardPendingClaimId > 0
+                    ? cardPendingClaimId
+                    : ((normFallbackStatus === 'PENDING' && Number(claimId) > 0) ? Number(claimId) : 0);
+                const resolvedReportFilename = reportFilename || (matchedCard.dataset.reportFilename || '');
 
-                openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed, isOwnPost, hasUserClaimed, ownPostLabel, true);
+                openImageLightbox(imgSrc, title, status, location, timestamp, claimUrl, isClaimed, isOwnPost, hasUserClaimed, ownPostLabel, true, resolvedPendingClaimId, resolvedReportFilename);
                 return;
             }
 
@@ -2274,7 +2680,9 @@ if ($is_logged_in) {
                     true,
                     false,
                     'Pending Admin Approval — Not Yet on Live Feed',
-                    false
+                    false,
+                    0,
+                    reportFilename || ''
                 );
                 return;
             }
@@ -2316,6 +2724,7 @@ if ($is_logged_in) {
             });
         }
 
+        // Campus map zoom and drag-to-pan controls
         const mapWrapper = document.getElementById('mapWrapper');
         const mapImage = document.getElementById('mapImage');
 

@@ -1,5 +1,5 @@
 <?php
-// Start admin session
+// Start admin session and configure timezone
 date_default_timezone_set('Asia/Manila');
 session_start();
 
@@ -18,16 +18,96 @@ if (isset($_GET['action']) && $_GET['action'] === 'logout') {
     exit();
 }
 
-// Connect to database to read and manage claims
+// Connect to database and load mailer helpers
 require_once __DIR__ . '/../login/database.php';
 require_once __DIR__ . '/../mailer.php';
 
 $upload_dir = realpath(__DIR__ . '/../../uploads');
 $data_file  = __DIR__ . '/item_data.json';
 
-// Load persistent item database (status and exact location)
+// Load persistent item metadata (status, location, approval, and archive state)
 $items_data = file_exists($data_file) ? (json_decode(file_get_contents($data_file), true) ?: []) : [];
 
+// Resolve reporter name from metadata, users table, or active session before Campus Desk
+function resolve_reporter_display_name(array $meta, $conn = null): string {
+    foreach (['reporter_name', 'submitted_by', 'reporter', 'user_name', 'student_name', 'full_name', 'name'] as $field) {
+        $val = trim((string) ($meta[$field] ?? ''));
+        if ($val !== '') {
+            return $val;
+        }
+    }
+
+    $email = trim((string) ($meta['reporter_email'] ?? $meta['email'] ?? $meta['submitted_by_email'] ?? $meta['student_email'] ?? ''));
+    $uid = $meta['user_id'] ?? null;
+
+    if ($conn instanceof mysqli && !$conn->connect_error) {
+        $users_check = @$conn->query("SHOW TABLES LIKE 'users'");
+        if ($users_check && $users_check->num_rows > 0) {
+            $cols_res = @$conn->query("SHOW COLUMNS FROM users");
+            if ($cols_res) {
+                $cols = [];
+                while ($c = $cols_res->fetch_assoc()) {
+                    $cols[] = strtolower((string) $c['Field']);
+                }
+
+                $name_cols = array_values(array_intersect(['full_name', 'name', 'user_name', 'username', 'student_name'], $cols));
+                if (!empty($name_cols)) {
+                    $select_expr = count($name_cols) > 1
+                        ? ("COALESCE(" . implode(', ', array_map(fn($col) => "NULLIF($col, '')", $name_cols)) . ") AS resolved_name")
+                        : ($name_cols[0] . " AS resolved_name");
+
+                    if ($email !== '' && in_array('email', $cols, true)) {
+                        $stmt = @$conn->prepare("SELECT $select_expr FROM users WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1");
+                        if ($stmt) {
+                            $stmt->bind_param("s", $email);
+                            if ($stmt->execute()) {
+                                $res = $stmt->get_result();
+                                if ($res && ($row = $res->fetch_assoc())) {
+                                    $found_name = trim((string) ($row['resolved_name'] ?? ''));
+                                    if ($found_name !== '') {
+                                        $stmt->close();
+                                        return $found_name;
+                                    }
+                                }
+                            }
+                            $stmt->close();
+                        }
+                    }
+
+                    if ($uid !== null && $uid !== '' && is_numeric($uid) && in_array('id', $cols, true)) {
+                        $uid_int = (int) $uid;
+                        $stmt = @$conn->prepare("SELECT $select_expr FROM users WHERE id = ? LIMIT 1");
+                        if ($stmt) {
+                            $stmt->bind_param("i", $uid_int);
+                            if ($stmt->execute()) {
+                                $res = $stmt->get_result();
+                                if ($res && ($row = $res->fetch_assoc())) {
+                                    $found_name = trim((string) ($row['resolved_name'] ?? ''));
+                                    if ($found_name !== '') {
+                                        $stmt->close();
+                                        return $found_name;
+                                    }
+                                }
+                            }
+                            $stmt->close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    foreach (['user_name', 'student_name', 'full_name', 'name'] as $sess_key) {
+        $sess_val = trim((string) ($_SESSION[$sess_key] ?? ''));
+        if ($sess_val !== '') {
+            return $sess_val;
+        }
+    }
+
+    return 'Campus Desk';
+}
+
+// Format reported timestamp from metadata or file modification time
 function format_reported_datetime(array $meta, string $img_path): string {
     $raw_submitted = trim((string) ($meta['submitted_at'] ?? ''));
     if ($raw_submitted !== '') {
@@ -45,7 +125,47 @@ function format_reported_datetime(array $meta, string $img_path): string {
     return 'Date not recorded';
 }
 
-// Handle Pending Report Approval / Rejection from Admin Dashboard
+// Check whether an item record is archived
+function is_item_archived(array $meta): bool {
+    $approval_state = strtolower(trim((string) ($meta['approval_status'] ?? 'approved')));
+    return ($approval_state === 'archived') || !empty($meta['is_archived']);
+}
+
+// Resolve effective workflow state for an item record
+function get_effective_approval_state(array $meta): string {
+    if (is_item_archived($meta)) {
+        return 'archived';
+    }
+    return strtolower(trim((string) ($meta['approval_status'] ?? 'approved')));
+}
+
+// Calculate live inventory counters excluding archived or non-approved items
+function calculate_live_metrics(array $items_data, $upload_dir): array {
+    $approved_files = [];
+    if ($upload_dir && is_dir($upload_dir)) {
+        foreach (glob($upload_dir . DIRECTORY_SEPARATOR . '*.{jpg,jpeg,png,webp,gif}', GLOB_BRACE) ?: [] as $p) {
+            $fn = basename($p);
+            $meta = is_array($items_data[$fn] ?? null) ? $items_data[$fn] : [];
+            if (get_effective_approval_state($meta) === 'approved') {
+                $approved_files[] = $fn;
+            }
+        }
+    }
+    $total = count($approved_files);
+    $claimed = 0;
+    foreach ($approved_files as $fn) {
+        if (($items_data[$fn]['status'] ?? '') === 'CLAIMED') {
+            $claimed++;
+        }
+    }
+    return [
+        'total'      => $total,
+        'claimed'    => $claimed,
+        'in_custody' => $total - $claimed
+    ];
+}
+
+// Handle pending report approval or rejection
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['approval_action'])) {
     $target_file = basename((string) ($_POST['filename'] ?? ''));
     $decision    = strtolower(trim((string) ($_POST['approval_action'] ?? '')));
@@ -53,6 +173,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['approval_action'])) {
     if ($target_file !== '' && isset($items_data[$target_file]) && is_array($items_data[$target_file])) {
         if ($decision === 'approve') {
             $items_data[$target_file]['approval_status'] = 'approved';
+            $items_data[$target_file]['is_archived'] = false;
+            unset($items_data[$target_file]['archived_at']);
             $items_data[$target_file]['status'] = 'IN CUSTODY';
             $items_data[$target_file]['approved_at'] = date('c');
             if (empty($items_data[$target_file]['submitted_at'])) {
@@ -64,7 +186,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['approval_action'])) {
             $recipient_email = trim((string) ($items_data[$target_file]['reporter_email'] ?? $items_data[$target_file]['email'] ?? ''));
             if ($recipient_email !== '' && filter_var($recipient_email, FILTER_VALIDATE_EMAIL)) {
                 $clean_fallback = ucwords(str_replace('_', ' ', preg_replace('/^\d+_/', '', pathinfo($target_file, PATHINFO_FILENAME))));
-                $reporter_name  = trim((string) ($items_data[$target_file]['reporter_name'] ?? 'Student'));
+                $reporter_name  = resolve_reporter_display_name($items_data[$target_file], $conn ?? null);
                 $item_title     = trim((string) ($items_data[$target_file]['item_name'] ?? $clean_fallback));
                 $report_kind    = strtoupper(trim((string) ($items_data[$target_file]['report_type'] ?? 'LOST')));
                 $item_loc       = trim((string) ($items_data[$target_file]['location'] ?? 'OLFU Antipolo Campus'));
@@ -73,6 +195,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['approval_action'])) {
             }
         } elseif ($decision === 'reject') {
             $items_data[$target_file]['approval_status'] = 'rejected';
+            $items_data[$target_file]['is_archived'] = false;
             $items_data[$target_file]['status'] = 'REJECTED';
             $items_data[$target_file]['reviewed_at'] = date('c');
             unset($items_data[$target_file]['approval_token']);
@@ -81,7 +204,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['approval_action'])) {
             $recipient_email = trim((string) ($items_data[$target_file]['reporter_email'] ?? $items_data[$target_file]['email'] ?? ''));
             if ($recipient_email !== '' && filter_var($recipient_email, FILTER_VALIDATE_EMAIL)) {
                 $clean_fallback = ucwords(str_replace('_', ' ', preg_replace('/^\d+_/', '', pathinfo($target_file, PATHINFO_FILENAME))));
-                $reporter_name  = trim((string) ($items_data[$target_file]['reporter_name'] ?? 'Student'));
+                $reporter_name  = resolve_reporter_display_name($items_data[$target_file], $conn ?? null);
                 $item_title     = trim((string) ($items_data[$target_file]['item_name'] ?? $clean_fallback));
                 $report_kind    = strtoupper(trim((string) ($items_data[$target_file]['report_type'] ?? 'LOST')));
                 $item_loc       = trim((string) ($items_data[$target_file]['location'] ?? 'OLFU Antipolo Campus'));
@@ -95,49 +218,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['approval_action'])) {
     exit();
 }
 
-// Handle Background AJAX Status Toggle for Belongings Inventory
+// Handle AJAX custody status toggle for inventory items
 if (isset($_POST['ajax_toggle'])) {
     $target_file = basename($_POST['filename'] ?? '');
     $current_status = $items_data[$target_file]['status'] ?? 'IN CUSTODY';
     $new_status = ($current_status === 'CLAIMED') ? 'IN CUSTODY' : 'CLAIMED';
 
-    if (!isset($items_data[$target_file])) {
+    if (!isset($items_data[$target_file]) || !is_array($items_data[$target_file])) {
         $items_data[$target_file] = [];
     }
     $items_data[$target_file]['status'] = $new_status;
-    $items_data[$target_file]['approval_status'] = 'approved';
+    if (!is_item_archived($items_data[$target_file])) {
+        $items_data[$target_file]['approval_status'] = 'approved';
+    }
     file_put_contents($data_file, json_encode($items_data, JSON_PRETTY_PRINT));
 
-    // Calculate updated metrics (only approved items)
-    $approved_files = [];
-    if ($upload_dir && is_dir($upload_dir)) {
-        foreach (glob($upload_dir . DIRECTORY_SEPARATOR . '*.{jpg,jpeg,png,webp,gif}', GLOB_BRACE) ?: [] as $p) {
-            $fn = basename($p);
-            $ap = strtolower((string) ($items_data[$fn]['approval_status'] ?? 'approved'));
-            if ($ap === 'approved') {
-                $approved_files[] = $fn;
-            }
-        }
-    }
-    $total = count($approved_files);
-    $claimed = 0;
-    foreach ($approved_files as $fn) {
-        if (($items_data[$fn]['status'] ?? '') === 'CLAIMED') $claimed++;
-    }
-    $in_custody = $total - $claimed;
+    $metrics = calculate_live_metrics($items_data, $upload_dir);
 
     header('Content-Type: application/json');
     echo json_encode([
         'success'    => true,
         'new_status' => $new_status,
-        'in_custody' => $in_custody,
-        'claimed'    => $claimed,
+        'in_custody' => $metrics['in_custody'],
+        'claimed'    => $metrics['claimed'],
         'badge_id'   => md5($target_file)
     ]);
     exit();
 }
 
-// Handle AJAX Status Toggle for Claims (PENDING <-> APPROVED) & Auto-sync Inventory
+// Handle AJAX claim status toggle and sync matching inventory status
 if (isset($_POST['ajax_claim_status'])) {
     $claim_id = intval($_POST['claim_id'] ?? 0);
     $status_stmt = $conn->prepare("SELECT item_name, claim_status FROM claims WHERE id = ?");
@@ -153,11 +262,14 @@ if (isset($_POST['ajax_claim_status'])) {
         $update_stmt->execute();
         $update_stmt->close();
 
-        // Sync with Inventory (item_data.json)
+        // Sync matching item status in item_data.json
         $target_item_name = strtolower(trim($curr['item_name']));
         $inventory_status = ($updated_status === 'APPROVED') ? 'CLAIMED' : 'IN CUSTODY';
 
         foreach ($items_data as $filename => &$item_meta) {
+            if (!is_array($item_meta)) {
+                continue;
+            }
             $clean_name = preg_replace('/^\d+_/', '', pathinfo($filename, PATHINFO_FILENAME));
             $clean_name = strtolower(str_replace('_', ' ', $clean_name));
             if ($clean_name === $target_item_name) {
@@ -167,30 +279,14 @@ if (isset($_POST['ajax_claim_status'])) {
         unset($item_meta);
         file_put_contents($data_file, json_encode($items_data, JSON_PRETTY_PRINT));
 
-        // Recalculate metrics (only approved items)
-        $approved_files = [];
-        if ($upload_dir && is_dir($upload_dir)) {
-            foreach (glob($upload_dir . DIRECTORY_SEPARATOR . '*.{jpg,jpeg,png,webp,gif}', GLOB_BRACE) ?: [] as $p) {
-                $fn = basename($p);
-                $ap = strtolower((string) ($items_data[$fn]['approval_status'] ?? 'approved'));
-                if ($ap === 'approved') {
-                    $approved_files[] = $fn;
-                }
-            }
-        }
-        $total = count($approved_files);
-        $claimed = 0;
-        foreach ($approved_files as $fn) {
-            if (($items_data[$fn]['status'] ?? '') === 'CLAIMED') $claimed++;
-        }
-        $in_custody = $total - $claimed;
+        $metrics = calculate_live_metrics($items_data, $upload_dir);
 
         header('Content-Type: application/json');
         echo json_encode([
             'success'    => true,
             'new_status' => $updated_status,
-            'in_custody' => $in_custody,
-            'claimed'    => $claimed
+            'in_custody' => $metrics['in_custody'],
+            'claimed'    => $metrics['claimed']
         ]);
         exit();
     }
@@ -199,7 +295,7 @@ if (isset($_POST['ajax_claim_status'])) {
     exit();
 }
 
-// Handle Claim Deletion
+// Handle claim record removal
 if (isset($_GET['delete_claim'])) {
     $del_id = intval($_GET['delete_claim']);
     $del_stmt = $conn->prepare("DELETE FROM claims WHERE id = ?");
@@ -210,20 +306,54 @@ if (isset($_GET['delete_claim'])) {
     exit();
 }
 
-// Handle Item Deletion
-if (isset($_GET['delete'])) {
-    $target_file = basename($_GET['delete']);
-    $full_path = $upload_dir . DIRECTORY_SEPARATOR . $target_file;
-    if (file_exists($full_path)) {
-        unlink($full_path);
-        unset($items_data[$target_file]);
+// Archive an item instead of hard-deleting it so it stays in admin archive and leaves the student feed
+if (isset($_GET['archive'])) {
+    $target_file = basename($_GET['archive']);
+    $full_path = $upload_dir ? ($upload_dir . DIRECTORY_SEPARATOR . $target_file) : '';
+
+    if ($target_file !== '' && (($full_path !== '' && file_exists($full_path)) || isset($items_data[$target_file]))) {
+        if (!isset($items_data[$target_file]) || !is_array($items_data[$target_file])) {
+            $clean_fallback = ucwords(str_replace('_', ' ', preg_replace('/^\d+_/', '', pathinfo($target_file, PATHINFO_FILENAME))));
+            $items_data[$target_file] = [
+                'item_name'   => $clean_fallback,
+                'status'      => 'IN CUSTODY',
+                'report_type' => 'LOST'
+            ];
+        }
+        if (empty($items_data[$target_file]['previous_approval_status'])) {
+            $prev_state = strtolower(trim((string) ($items_data[$target_file]['approval_status'] ?? 'approved')));
+            $items_data[$target_file]['previous_approval_status'] = ($prev_state !== '' && $prev_state !== 'archived') ? $prev_state : 'approved';
+        }
+        $items_data[$target_file]['approval_status'] = 'archived';
+        $items_data[$target_file]['is_archived'] = true;
+        $items_data[$target_file]['archived_at'] = date('c');
         file_put_contents($data_file, json_encode($items_data, JSON_PRETTY_PRINT));
     }
     header("Location: dashboard.php");
     exit();
 }
 
-// Handle Direct Quick Register from Dashboard (Preserves Exact Location, Auto-Approved)
+// Restore an archived item back to active inventory and feed
+if (isset($_GET['restore'])) {
+    $target_file = basename($_GET['restore']);
+    if ($target_file !== '' && isset($items_data[$target_file]) && is_array($items_data[$target_file])) {
+        $restore_state = strtolower(trim((string) ($items_data[$target_file]['previous_approval_status'] ?? 'approved')));
+        if (!in_array($restore_state, ['approved', 'pending'], true)) {
+            $restore_state = 'approved';
+        }
+        $items_data[$target_file]['approval_status'] = $restore_state;
+        $items_data[$target_file]['is_archived'] = false;
+        unset($items_data[$target_file]['archived_at'], $items_data[$target_file]['previous_approval_status']);
+        if ($restore_state === 'approved' && empty($items_data[$target_file]['status'])) {
+            $items_data[$target_file]['status'] = 'IN CUSTODY';
+        }
+        file_put_contents($data_file, json_encode($items_data, JSON_PRETTY_PRINT));
+    }
+    header("Location: dashboard.php?view=archive");
+    exit();
+}
+
+// Handle direct custodian item registration
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['quick_report'])) {
     $item_title   = trim($_POST['item_name'] ?? '');
     $raw_facility = trim($_POST['building'] ?? '');
@@ -247,12 +377,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['quick_report'])) {
             $new_filename = time() . '_' . $clean_title . '.' . $file_ext;
 
             if (move_uploaded_file($file_tmp, $upload_dir . DIRECTORY_SEPARATOR . $new_filename)) {
+                $custodian_reporter = trim((string) ($_SESSION['admin_user'] ?? 'Custodian'));
                 $items_data[$new_filename] = [
                     'item_name'       => $item_title,
                     'status'          => 'IN CUSTODY',
                     'approval_status' => 'approved',
+                    'is_archived'     => false,
                     'report_type'     => 'FOUND',
                     'location'        => $exact_location,
+                    'reporter_name'   => $custodian_reporter !== '' ? $custodian_reporter : 'Custodian',
                     'submitted_at'    => date('c')
                 ];
                 file_put_contents($data_file, json_encode($items_data, JSON_PRETTY_PRINT));
@@ -263,9 +396,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['quick_report'])) {
     }
 }
 
-// Read current uploaded belongings and separate approved vs pending reports
+// Scan uploaded files and group into active feed, pending approvals, and archive
 $images = [];
 $pending_approvals = [];
+$archived_items = [];
 $inventory_by_name = [];
 $default_spots = [
     'Vicente M. Santos Bldg (VMS)',
@@ -281,31 +415,48 @@ if ($upload_dir && is_dir($upload_dir)) {
         foreach ($scanned as $img_path) {
             $fn = basename($img_path);
             $meta = is_array($items_data[$fn] ?? null) ? $items_data[$fn] : [];
-            $approval_state = strtolower((string) ($meta['approval_status'] ?? 'approved'));
+            $approval_state = get_effective_approval_state($meta);
             $clean_title = preg_replace('/^\d+_/', '', pathinfo($fn, PATHINFO_FILENAME));
             $resolved_name = (string) ($meta['item_name'] ?? ucwords(str_replace('_', ' ', $clean_title)));
             $reported_dt = format_reported_datetime($meta, $img_path);
             $loc_val = (string) ($meta['location'] ?? $default_spots[crc32($fn) % count($default_spots)]);
             $rep_type = strtoupper((string) ($meta['report_type'] ?? 'LOST'));
-            $rep_name = (string) ($meta['reporter_name'] ?? 'Campus Desk');
+            $rep_name = resolve_reporter_display_name($meta, $conn ?? null);
             $cust_status = strtoupper((string) ($meta['status'] ?? 'IN CUSTODY'));
             $web_img_path = '../../uploads/' . $fn;
 
-            $name_key = strtolower(trim($resolved_name));
-            if ($name_key !== '' && !isset($inventory_by_name[$name_key])) {
-                $inventory_by_name[$name_key] = [
+            if ($approval_state !== 'archived') {
+                $name_key = strtolower(trim($resolved_name));
+                if ($name_key !== '' && !isset($inventory_by_name[$name_key])) {
+                    $inventory_by_name[$name_key] = [
+                        'filename'      => $fn,
+                        'img_url'       => $web_img_path,
+                        'item_name'     => $resolved_name,
+                        'report_type'   => $rep_type,
+                        'location'      => $loc_val,
+                        'reporter_name' => $rep_name,
+                        'reported_dt'   => $reported_dt,
+                        'status'        => $cust_status
+                    ];
+                }
+            }
+
+            if ($approval_state === 'archived') {
+                $archived_dt = 'Archived on record';
+                if (!empty($meta['archived_at']) && strtotime((string) $meta['archived_at']) !== false) {
+                    $archived_dt = date('M d, Y - h:i A', strtotime((string) $meta['archived_at']));
+                }
+                $archived_items[] = [
                     'filename'      => $fn,
-                    'img_url'       => $web_img_path,
                     'item_name'     => $resolved_name,
                     'report_type'   => $rep_type,
                     'location'      => $loc_val,
                     'reporter_name' => $rep_name,
                     'reported_dt'   => $reported_dt,
+                    'archived_dt'   => $archived_dt,
                     'status'        => $cust_status
                 ];
-            }
-
-            if ($approval_state === 'pending') {
+            } elseif ($approval_state === 'pending') {
                 $pending_approvals[] = [
                     'filename'      => $fn,
                     'item_name'     => $resolved_name,
@@ -330,6 +481,7 @@ if ($upload_dir && is_dir($upload_dir)) {
 }
 
 $total_pending_approvals = count($pending_approvals);
+$total_archived = count($archived_items);
 $total_items = count($images);
 $claimed_count = 0;
 foreach ($images as $img_item) {
@@ -340,7 +492,7 @@ foreach ($images as $img_item) {
 }
 $in_custody_count = $total_items - $claimed_count;
 
-// Fetch all claims from MySQL database
+// Fetch all student claim requests from MySQL
 $claims_list = [];
 $claims_result = $conn->query("SELECT * FROM claims ORDER BY submitted_at DESC");
 if ($claims_result) {
@@ -353,10 +505,12 @@ $total_claims = count($claims_list);
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- Mobile viewport with safe-area support -->
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Custodian Console - OLFU Antipolo</title>
     <style>
+        /* Theme variables and base reset */
         :root {
             --olfu-green: #005a36;
             --olfu-hover: #004428;
@@ -374,19 +528,27 @@ $total_claims = count($claims_list);
             padding: 0;
             box-sizing: border-box;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        html, body {
+            overflow-x: hidden;
+            width: 100%;
         }
 
         body {
             background-color: var(--bg);
             color: var(--text-primary);
             min-height: 100vh;
+            min-height: 100dvh;
             display: flex;
             flex-direction: column;
         }
 
+        /* Fixed top navigation bar with iPhone safe-area-inset-top */
         .navbar {
             background: linear-gradient(135deg, rgba(0, 90, 54, 0.98) 0%, rgba(0, 68, 40, 0.99) 100%);
-            padding: 0.85rem 0;
+            padding: calc(0.85rem + env(safe-area-inset-top)) 0 0.85rem;
             box-shadow: 0 4px 15px rgba(0,0,0,0.2);
             position: fixed;
             top: 0;
@@ -486,6 +648,7 @@ $total_claims = count($claims_list);
             flex-shrink: 0;
         }
 
+        /* Sidebar drawer and navigation controls */
         .burger-btn {
             background: rgba(255, 255, 255, 0.15);
             border: 1.5px solid rgba(255, 255, 255, 0.35);
@@ -518,6 +681,7 @@ $total_claims = count($claims_list);
             backdrop-filter: blur(4px);
             z-index: 2000;
             display: none;
+            cursor: pointer;
         }
 
         .sidebar-overlay.active {
@@ -531,6 +695,7 @@ $total_claims = count($claims_list);
             width: 290px;
             max-width: 85vw;
             height: 100vh;
+            height: 100dvh;
             background: rgba(255, 255, 255, 0.98);
             backdrop-filter: blur(16px);
             box-shadow: -6px 0 25px rgba(0, 0, 0, 0.15);
@@ -538,7 +703,7 @@ $total_claims = count($claims_list);
             display: flex;
             flex-direction: column;
             transition: right 0.35s ease;
-            padding: 1.5rem 1.25rem;
+            padding: calc(1.35rem + env(safe-area-inset-top)) 1.25rem calc(1.35rem + env(safe-area-inset-bottom));
         }
 
         .sidebar-drawer.active {
@@ -565,6 +730,7 @@ $total_claims = count($claims_list);
             cursor: pointer;
             color: var(--text-secondary);
             line-height: 1;
+            padding: 2px 6px;
         }
 
         .sidebar-section-title {
@@ -588,7 +754,7 @@ $total_claims = count($claims_list);
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 0.75rem 0.95rem;
+            padding: 0.78rem 0.95rem;
             text-decoration: none;
             color: var(--text-primary);
             font-weight: 600;
@@ -636,9 +802,19 @@ $total_claims = count($claims_list);
             font-weight: 800;
         }
 
+        .counter-badge-neutral {
+            background: #475569;
+            color: #ffffff;
+            font-size: 0.7rem;
+            padding: 2px 7px;
+            border-radius: 12px;
+            font-weight: 800;
+        }
+
+        /* Main dashboard layout and header card */
         .dash-container {
             max-width: 1200px;
-            margin: 5.5rem auto 1.5rem;
+            margin: calc(5.5rem + env(safe-area-inset-top)) auto 1.5rem;
             padding: 0 1rem;
             width: 100%;
             flex-grow: 1;
@@ -668,12 +844,13 @@ $total_claims = count($claims_list);
             color: var(--text-secondary);
             font-size: 0.85rem;
             margin-top: 4px;
+            line-height: 1.45;
         }
 
         .btn-open-modal {
             background: var(--olfu-green);
             color: #ffffff;
-            padding: 0.65rem 1.2rem;
+            padding: 0.72rem 1.2rem;
             border-radius: 8px;
             border: none;
             cursor: pointer;
@@ -688,9 +865,10 @@ $total_claims = count($claims_list);
             background: var(--olfu-hover);
         }
 
+        /* Metric cards with bottom-aligned values for even horizontal alignment */
         .metrics-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
             gap: 1rem;
             margin-bottom: 1.5rem;
         }
@@ -701,6 +879,9 @@ $total_claims = count($claims_list);
             border-radius: 14px;
             box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
             border-top: 4px solid var(--olfu-green);
+            display: flex;
+            flex-direction: column;
+            min-height: 112px;
         }
 
         .metric-card.clickable-metric {
@@ -719,20 +900,26 @@ $total_claims = count($claims_list);
             text-transform: uppercase;
             color: var(--text-secondary);
             letter-spacing: 0.5px;
+            line-height: 1.3;
         }
 
         .metric-value {
             font-size: 1.8rem;
             font-weight: 900;
             color: var(--olfu-green);
-            margin-top: 0.3rem;
+            margin-top: auto;
+            padding-top: 0.5rem;
+            line-height: 1.1;
+            font-variant-numeric: tabular-nums;
         }
 
+        /* Data tables with smooth horizontal scrolling on narrow mobile screens */
         .table-card {
             background: #ffffff;
             border-radius: 14px;
             box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
             overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
             margin-bottom: 2rem;
         }
 
@@ -757,7 +944,7 @@ $total_claims = count($claims_list);
             border-collapse: collapse;
             text-align: left;
             font-size: 0.85rem;
-            min-width: 650px;
+            min-width: 620px;
         }
 
         .data-table th {
@@ -827,9 +1014,9 @@ $total_claims = count($claims_list);
 
         .status-badge {
             display: inline-block;
-            padding: 4px 10px;
+            padding: 5px 10px;
             border-radius: 20px;
-            font-size: 0.7rem;
+            font-size: 0.72rem;
             font-weight: 800;
             letter-spacing: 0.5px;
             border: none;
@@ -857,6 +1044,12 @@ $total_claims = count($claims_list);
             border: 1px solid #fecaca;
         }
 
+        .badge-archived {
+            background: #e2e8f0;
+            color: #334155;
+            border: 1px solid #cbd5e1;
+        }
+
         .action-group {
             display: inline-flex;
             align-items: center;
@@ -868,12 +1061,15 @@ $total_claims = count($claims_list);
             background: #dcfce7;
             color: #15803d;
             border: 1px solid #86efac;
-            padding: 0.35rem 0.7rem;
+            padding: 0.42rem 0.75rem;
             border-radius: 6px;
             font-size: 0.78rem;
             font-weight: 700;
             cursor: pointer;
+            text-decoration: none;
+            display: inline-block;
             white-space: nowrap;
+            transition: all 0.2s ease;
         }
 
         .btn-approve:hover {
@@ -881,11 +1077,32 @@ $total_claims = count($claims_list);
             color: #ffffff;
         }
 
+        .btn-archive {
+            background: #f1f5f9;
+            color: #334155;
+            border: 1px solid #cbd5e1;
+            padding: 0.42rem 0.78rem;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 700;
+            text-decoration: none;
+            display: inline-block;
+            transition: all 0.2s ease;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .btn-archive:hover {
+            background: #334155;
+            color: #ffffff;
+            border-color: #334155;
+        }
+
         .btn-delete {
             background: #fee2e2;
             color: #b91c1c;
             border: 1px solid #fca5a5;
-            padding: 0.35rem 0.75rem;
+            padding: 0.42rem 0.78rem;
             border-radius: 6px;
             font-size: 0.78rem;
             font-weight: 700;
@@ -901,6 +1118,7 @@ $total_claims = count($claims_list);
             color: #ffffff;
         }
 
+        /* Feed preview grid */
         .preview-section {
             background: #ffffff;
             border-radius: 14px;
@@ -1034,6 +1252,7 @@ $total_claims = count($claims_list);
             width: fit-content;
         }
 
+        /* Modals and 16px mobile-safe form inputs */
         .modal-overlay {
             display: none;
             position: fixed;
@@ -1044,30 +1263,35 @@ $total_claims = count($claims_list);
             align-items: center;
             justify-content: center;
             padding: 1rem;
+            cursor: pointer;
         }
 
         .modal-card {
             background: #ffffff;
             border-radius: 16px;
-            padding: 1.8rem 1.4rem;
+            padding: 1.8rem 1.35rem;
             width: 100%;
             max-width: 480px;
+            max-height: 88dvh;
+            overflow-y: auto;
             position: relative;
             box-shadow: 0 20px 45px rgba(0,0,0,0.2);
+            cursor: default;
         }
 
         .modal-close {
             position: absolute;
-            top: 14px;
+            top: 12px;
             right: 16px;
-            font-size: 1.4rem;
+            font-size: 1.5rem;
             cursor: pointer;
             color: var(--text-secondary);
+            padding: 2px 6px;
         }
 
         .detail-img-box {
             width: 100%;
-            height: 210px;
+            height: 200px;
             background: #f8fafc;
             border: 1px solid #e2e8f0;
             border-radius: 12px;
@@ -1105,12 +1329,14 @@ $total_claims = count($claims_list);
             color: var(--text-secondary);
             font-size: 0.78rem;
             text-transform: uppercase;
+            flex-shrink: 0;
         }
 
         .detail-meta-val {
             font-weight: 700;
             color: var(--text-primary);
             text-align: right;
+            word-break: break-word;
         }
 
         .form-group {
@@ -1129,22 +1355,24 @@ $total_claims = count($claims_list);
         }
 
         .form-group input, .form-group select {
-            padding: 0.7rem 0.85rem;
+            padding: 0.75rem 0.85rem;
             border: 1.5px solid #cbd5e1;
             border-radius: 8px;
-            font-size: 0.88rem;
+            font-size: 16px;
             outline: none;
             background: #ffffff;
+            width: 100%;
         }
 
         .form-group input:focus, .form-group select:focus {
             border-color: var(--olfu-green);
         }
 
+        /* Footer and mobile breakpoints */
         .dash-footer {
             background: #00331e;
             color: #cbd5e1;
-            padding: 1.5rem 1rem;
+            padding: 1.5rem 1rem calc(1.5rem + env(safe-area-inset-bottom));
             text-align: center;
             font-size: 0.78rem;
             border-top: 4px solid var(--olfu-green);
@@ -1154,7 +1382,22 @@ $total_claims = count($claims_list);
 
         @media screen and (max-width: 650px) {
             .dash-container {
-                margin-top: 4.8rem;
+                margin-top: calc(4.8rem + env(safe-area-inset-top));
+                padding: 0 0.85rem;
+            }
+
+            .metrics-grid {
+                grid-template-columns: repeat(2, 1fr);
+                gap: 0.75rem;
+            }
+
+            .metric-card {
+                padding: 0.95rem;
+                min-height: 98px;
+            }
+
+            .metric-value {
+                font-size: 1.5rem;
             }
 
             .brand-campus, .brand-portal {
@@ -1162,7 +1405,8 @@ $total_claims = count($claims_list);
             }
 
             .brand-title {
-                font-size: 1.15rem;
+                font-size: 1.08rem;
+                letter-spacing: 0.5px;
             }
 
             .logo-circle {
@@ -1187,7 +1431,7 @@ $total_claims = count($claims_list);
             }
 
             .dash-footer {
-                padding: 1.2rem 0.8rem;
+                padding: 1.2rem 0.8rem calc(1.2rem + env(safe-area-inset-bottom));
             }
         }
     </style>
@@ -1239,6 +1483,10 @@ $total_claims = count($claims_list);
                 <span>📩 Claim Requests</span>
                 <span class="counter-badge"><?php echo $total_claims; ?></span>
             </button>
+            <button type="button" onclick="showArchiveView(); closeSidebar();">
+                <span>🗄️ Archived Items</span>
+                <span class="counter-badge-neutral"><?php echo $total_archived; ?></span>
+            </button>
             <button type="button" id="btnViewToggle" onclick="toggleDashboardView(); closeSidebar();">
                 <span>👁️ Student Feed View</span>
             </button>
@@ -1259,7 +1507,7 @@ $total_claims = count($claims_list);
         <section class="welcome-box" id="adminWelcomeBox">
             <div class="welcome-text">
                 <h1 id="welcomeTitle">Campus Custodian &amp; Security Console</h1>
-                <p id="welcomeDesc">Approve submitted reports, manage inventory records, and review incoming claim requests.</p>
+                <p id="welcomeDesc">Approve submitted reports, archive removed items, manage inventory records, and review incoming claim requests.</p>
             </div>
             <button class="btn-open-modal" onclick="openRegisterModal()">+ Register New Item</button>
         </section>
@@ -1285,9 +1533,13 @@ $total_claims = count($claims_list);
                 <span class="metric-label">Student Claim Requests</span>
                 <div class="metric-value" style="color: #dc2626;"><?php echo $total_claims; ?></div>
             </div>
+            <div class="metric-card clickable-metric" style="border-top-color: #475569;" onclick="showArchiveView()">
+                <span class="metric-label">Archived Items</span>
+                <div class="metric-value" style="color: #334155;"><?php echo $total_archived; ?></div>
+            </div>
         </section>
 
-        <!-- Pending Report Approvals View -->
+        <!-- Pending report approvals view -->
         <section class="table-card" id="viewApprovals" style="display: none; border-top: 4px solid #f59e0b;">
             <div class="table-header">
                 <h2>Pending Report Approvals (Before Public Feed)</h2>
@@ -1375,7 +1627,7 @@ $total_claims = count($claims_list);
             <?php endif; ?>
         </section>
 
-        <!-- 1. Inventory Management Table View (DEFAULT VIEW) -->
+        <!-- Default inventory management table view -->
         <section class="table-card" id="viewTable">
             <div class="table-header">
                 <h2>Current Campus Belongings (Inventory Table)</h2>
@@ -1440,10 +1692,10 @@ $total_claims = count($claims_list);
                                     </button>
                                 </td>
                                 <td style="text-align: right;">
-                                    <a href="dashboard.php?delete=<?php echo urlencode($fn); ?>"
-                                       class="btn-delete"
-                                       onclick="return confirm('Are you sure you want to delete this item?');">
-                                        Delete
+                                    <a href="dashboard.php?archive=<?php echo urlencode($fn); ?>"
+                                       class="btn-archive"
+                                       onclick="return confirm('Archive this item? It will be removed from the student feed but kept in the admin archive.');">
+                                        Archive
                                     </a>
                                 </td>
                             </tr>
@@ -1457,7 +1709,7 @@ $total_claims = count($claims_list);
             <?php endif; ?>
         </section>
 
-        <!-- 2. Student Claim Requests Table View -->
+        <!-- Student claim requests table view -->
         <section class="table-card" id="viewClaims" style="display: none; border-top: 4px solid var(--olfu-gold);">
             <div class="table-header">
                 <h2>Student Claim Requests (Database Feed)</h2>
@@ -1578,7 +1830,85 @@ $total_claims = count($claims_list);
             <?php endif; ?>
         </section>
 
-        <!-- 3. Public Student Feed Cards View -->
+        <!-- Archived items view -->
+        <section class="table-card" id="viewArchive" style="display: none; border-top: 4px solid #475569;">
+            <div class="table-header">
+                <h2>Archived Belongings (Hidden from Student Feed)</h2>
+                <button type="button" class="btn-open-modal" style="padding: 0.45rem 1rem; font-size: 0.82rem;" onclick="showInventoryView()">
+                    &larr; Back to Inventory
+                </button>
+            </div>
+
+            <?php if (!empty($archived_items)): ?>
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Preview</th>
+                            <th>Item Name</th>
+                            <th>Location</th>
+                            <th>Archived Date</th>
+                            <th style="text-align: right;">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($archived_items as $arch_item): ?>
+                            <tr>
+                                <td>
+                                    <img src="../../uploads/<?php echo htmlspecialchars($arch_item['filename']); ?>"
+                                         alt=""
+                                         class="item-thumb"
+                                         onclick="openItemDetailModal(this.dataset)"
+                                         data-name="<?php echo htmlspecialchars($arch_item['item_name'], ENT_QUOTES); ?>"
+                                         data-type="<?php echo htmlspecialchars($arch_item['report_type'], ENT_QUOTES); ?>"
+                                         data-location="<?php echo htmlspecialchars($arch_item['location'], ENT_QUOTES); ?>"
+                                         data-reporter="<?php echo htmlspecialchars($arch_item['reporter_name'], ENT_QUOTES); ?>"
+                                         data-date="<?php echo htmlspecialchars($arch_item['reported_dt'], ENT_QUOTES); ?>"
+                                         data-status="ARCHIVED"
+                                         data-img="../../uploads/<?php echo htmlspecialchars($arch_item['filename'], ENT_QUOTES); ?>">
+                                </td>
+                                <td>
+                                    <span class="item-click-link"
+                                          onclick="openItemDetailModal(this.dataset)"
+                                          data-name="<?php echo htmlspecialchars($arch_item['item_name'], ENT_QUOTES); ?>"
+                                          data-type="<?php echo htmlspecialchars($arch_item['report_type'], ENT_QUOTES); ?>"
+                                          data-location="<?php echo htmlspecialchars($arch_item['location'], ENT_QUOTES); ?>"
+                                          data-reporter="<?php echo htmlspecialchars($arch_item['reporter_name'], ENT_QUOTES); ?>"
+                                          data-date="<?php echo htmlspecialchars($arch_item['reported_dt'], ENT_QUOTES); ?>"
+                                          data-status="ARCHIVED"
+                                          data-img="../../uploads/<?php echo htmlspecialchars($arch_item['filename'], ENT_QUOTES); ?>">
+                                        <?php echo htmlspecialchars($arch_item['item_name']); ?>
+                                    </span>
+                                    <div>
+                                        <span class="status-badge badge-archived" style="margin-top: 3px; cursor: default;">
+                                            🗄️ ARCHIVED
+                                        </span>
+                                    </div>
+                                </td>
+                                <td style="color: var(--text-secondary);">
+                                    📍 <?php echo htmlspecialchars($arch_item['location']); ?>
+                                </td>
+                                <td style="color: var(--text-secondary); font-size: 0.82rem;">
+                                    <?php echo htmlspecialchars($arch_item['archived_dt']); ?>
+                                </td>
+                                <td style="text-align: right;">
+                                    <a href="dashboard.php?restore=<?php echo urlencode($arch_item['filename']); ?>"
+                                       class="btn-approve"
+                                       onclick="return confirm('Restore this item back to active inventory and student feed?');">
+                                        ↺ Restore
+                                    </a>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            <?php else: ?>
+                <div style="padding: 3.5rem; text-align: center; color: var(--text-secondary);">
+                    <p>No archived items in custody records.</p>
+                </div>
+            <?php endif; ?>
+        </section>
+
+        <!-- Public student feed preview cards view -->
         <section class="preview-section" id="viewPreview">
             <div class="preview-header">
                 <div>
@@ -1631,7 +1961,7 @@ $total_claims = count($claims_list);
         </section>
     </main>
 
-    <!-- Item Details & Reported Date Modal -->
+    <!-- Item details and reported date modal -->
     <div id="itemDetailModal" class="modal-overlay" onclick="if (event.target === this) closeItemDetailModal()">
         <div class="modal-card">
             <span class="modal-close" onclick="closeItemDetailModal()">&times;</span>
@@ -1666,8 +1996,8 @@ $total_claims = count($claims_list);
         </div>
     </div>
 
-    <!-- Custodian Register Item Modal -->
-    <div id="registerModal" class="modal-overlay">
+    <!-- Custodian quick-register item modal -->
+    <div id="registerModal" class="modal-overlay" onclick="if (event.target === this) closeRegisterModal()">
         <div class="modal-card">
             <span class="modal-close" onclick="closeRegisterModal()">&times;</span>
             <h2 style="color: var(--olfu-green); font-size: 1.2rem; margin-bottom: 0.3rem;">Log New Belonging</h2>
@@ -1716,6 +2046,7 @@ $total_claims = count($claims_list);
     </footer>
 
     <script>
+        // Track active dashboard section
         let currentView = 'table';
 
         function openSidebar() {
@@ -1733,6 +2064,7 @@ $total_claims = count($claims_list);
             document.getElementById('viewPreview').style.display = 'none';
             document.getElementById('viewClaims').style.display = 'none';
             document.getElementById('viewApprovals').style.display = 'none';
+            document.getElementById('viewArchive').style.display = 'none';
         }
 
         function setAdminChromeVisible(isVisible) {
@@ -1770,6 +2102,13 @@ $total_claims = count($claims_list);
             hideAllSections();
             document.getElementById('viewClaims').style.display = 'block';
             currentView = 'claims';
+        }
+
+        function showArchiveView() {
+            setAdminChromeVisible(true);
+            hideAllSections();
+            document.getElementById('viewArchive').style.display = 'block';
+            currentView = 'archive';
         }
 
         function showInventoryView() {
@@ -1886,11 +2225,25 @@ $total_claims = count($claims_list);
             document.getElementById('registerModal').style.display = 'none';
         }
 
+        document.addEventListener('keydown', function(event) {
+            if (event.key === 'Escape') {
+                const sidebarDrawer = document.getElementById('sidebarDrawer');
+                if (sidebarDrawer && sidebarDrawer.classList.contains('active')) {
+                    closeSidebar();
+                }
+                closeItemDetailModal();
+                closeRegisterModal();
+            }
+        });
+
+        // Open requested section from query string on initial load
         const urlParams = new URLSearchParams(window.location.search);
         if (urlParams.get('view') === 'claims') {
             showClaimsView();
         } else if (urlParams.get('view') === 'approvals') {
             showApprovalsView();
+        } else if (urlParams.get('view') === 'archive') {
+            showArchiveView();
         }
     </script>
 </body>

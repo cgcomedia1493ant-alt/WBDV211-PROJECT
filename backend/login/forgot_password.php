@@ -80,11 +80,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- iPhone viewport-fit support -->
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Forgot Password - OLFU Lost &amp; Found</title>
     <link rel="stylesheet" href="../../frontend/css/login.css?v=8">
     <style>
+        /* Emerald campus background with safe-area padding for iPhone */
         body {
             background-color: #002e17;
             background-image: linear-gradient(135deg, rgba(0, 77, 38, 0.85) 0%, rgba(0, 46, 23, 0.92) 100%),
@@ -93,6 +95,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             background-size: cover;
             background-repeat: no-repeat;
             background-attachment: fixed;
+            min-height: 100vh;
+            min-height: 100dvh;
+            padding: calc(1rem + env(safe-area-inset-top)) 1rem calc(1rem + env(safe-area-inset-bottom));
+        }
+
+        /* 16px input font-size prevents iOS Safari auto-zoom on focus */
+        .login-card input {
+            font-size: 16px;
+        }
+
+        @media screen and (max-width: 480px) {
+            .login-card {
+                padding: 1.5rem 1.15rem;
+                border-radius: 16px;
+            }
         }
     </style>
 </head>
